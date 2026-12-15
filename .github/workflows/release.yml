@@ -1,0 +1,31 @@
+name: Wydanie
+
+on:
+  push:
+    branches: [main]
+    paths: ['dist/*.deb']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Utwórz brakujące wydania z plików DEB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for deb in dist/Straznik-*-Legacy-ARMv7.deb; do
+            version="$(dpkg-deb --field "$deb" Version)"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+            [[ "$(basename "$deb")" == "Straznik-${version}-Legacy-ARMv7.deb" ]]
+            tag="v${version}"
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then continue; fi
+            gh release create "$tag" "$deb" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --title "Strażnik ${version}" \
+              --notes "Tweak kontroli rodzicielskiej dla iPada z iOS 9 (ARMv7, rootful). Źródło Cydii: https://juliankaluga27-ux.github.io/cydia-repo/rootful/"
+          done
