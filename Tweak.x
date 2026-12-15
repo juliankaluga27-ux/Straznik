@@ -82,6 +82,7 @@ typedef NS_ENUM(NSInteger, SZState) {
     SZStatePin = 0,
     SZStateBlocked,
     SZStateMinutes,
+    SZStateAsk,         // dziecko prosi opiekuna albo admina o czas lub dostęp
 };
 
 typedef NS_ENUM(NSInteger, SZPinPurpose) {
@@ -100,6 +101,7 @@ static BOOL gUsageDirty;
 static BOOL gBypassLaunch;
 static NSInteger gFailures;
 static CFAbsoluteTime gLockoutUntil;
+static CFAbsoluteTime gLastSync;        // ostatnia synchronizacja z panelem (0 = jak najszybciej)
 static BOOL gAdminMode;                  // tryb admina: wszystko odblokowane, czas się nie liczy
 static CFAbsoluteTime gAdminArmUntil;    // kod admina wpisany na ekranie blokady: po odblokowaniu włącz tryb admina
 static void SZSetAdminMode(BOOL on);
@@ -373,6 +375,10 @@ static void SZHideOverlay(void) {
     BOOL _shaking;
     UILabel *_fact;        // ciekawostka dnia (stuknięcie = czytanie na głos)
     id _speech;
+    NSString *_askWho;     // dziecko, które prosi
+    NSString *_askKind;    // "time" albo "level"
+    NSInteger _askMinutes;
+    SZState _askBack;      // dokąd wrócić po prośbie
 }
 
 - (BOOL)shouldAutorotate { return YES; }
@@ -544,8 +550,8 @@ static void SZHideOverlay(void) {
     _fact.hidden = !facts;
     if (facts) _fact.text = [NSString stringWithFormat:@"💡 %@  🔊", SZFactOfDay()];
     CGFloat w = _actions.bounds.size.width;
-    _keypad.hidden = (_state == SZStateMinutes);
-    _dots.hidden = (_state == SZStateMinutes);
+    _keypad.hidden = (_state == SZStateMinutes || _state == SZStateAsk);
+    _dots.hidden = (_state == SZStateMinutes || _state == SZStateAsk);
     [self updateDots];
 
     if (_state == SZStatePin) {
@@ -569,14 +575,127 @@ static void SZHideOverlay(void) {
         // Od razu klawiatura: opiekun albo admin wpisuje kod i dodaje tyle czasu, ile pozwala mu admin.
         _title.text = (_block == SZBlockAppHours || _block == SZBlockLevelHours) ? @"Poza godzinami" : @"Czas minął";
         _message.text = [[self blockText] stringByAppendingString:@" Opiekun lub admin może wpisać kod i dodać czas."];
-        [self actionButton:@"Wyjdź" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
+        if ([self childMayAsk:_who]) {
+            CGFloat half = (w - 10) / 2;
+            [self actionButton:@"Wyjdź" frame:CGRectMake(0, 10, half, 54) sel:@selector(cancelTapped:) tag:0];
+            [self actionButton:@"🙋 Poproś" frame:CGRectMake(half + 10, 10, half, 54) sel:@selector(askTimeTapped:) tag:0];
+        } else {
+            [self actionButton:@"Wyjdź" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
+        }
         [self nightNote];
+    } else if (_state == SZStateAsk) {
+        [self renderAsk];
     } else {
         [self renderMinutes];
     }
 }
 
 // Ile minut osoba dodająca czas może jeszcze dziś dodać (na iPadzie i w panelu łącznie).
+#pragma mark Prośby dziecka
+
+- (BOOL)childMayAsk:(NSString *)pid {
+    if (!pid || !SZBool(gConfig[@"childRequests"], YES)) return NO;
+    return SZInt(SZPerson(gConfig, pid)[@"rank"], 0) == 1;
+}
+
+static BOOL SZHasGuardians(void) {
+    NSDictionary *people = gConfig[@"people"];
+    for (NSString *pid in people) if (SZInt(people[pid][@"rank"], 1) == 2) return YES;
+    return NO;
+}
+
+- (void)askTimeTapped:(id)sender {
+    _askWho = _who; _askKind = @"time"; _askMinutes = 0; _askBack = _state;
+    _state = SZStateAsk; [self render];
+}
+
+- (void)askAccessTapped:(id)sender {
+    _askKind = @"level"; _askMinutes = 0; _askBack = SZStatePin;
+    _state = SZStateAsk; [self render];
+}
+
+- (UIButton *)padButton:(NSString *)title frame:(CGRect)f sel:(SEL)sel tag:(NSInteger)tag {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = f;
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:20];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.backgroundColor = [UIColor colorWithRed:0.2 green:0.35 blue:0.6 alpha:0.9];
+    b.layer.cornerRadius = 12;
+    b.tag = tag;
+    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    [b setAccessibilityIdentifier:@"szMinutes"];
+    [_keypad addSubview:b];
+    return b;
+}
+
+// Krok 1 (czas): ile minut. Krok 2: do kogo – opiekuna albo admina.
+- (void)renderAsk {
+    _keypad.hidden = NO;
+    for (UIView *v in [_keypad.subviews copy]) {
+        if ([v.accessibilityIdentifier isEqualToString:@"szMinutes"]) [v removeFromSuperview]; else v.hidden = YES;
+    }
+    _title.text = @"🙋 Prośba";
+    CGFloat w = _keypad.bounds.size.width;
+    if ([_askKind isEqualToString:@"time"] && _askMinutes == 0) {
+        _message.text = [NSString stringWithFormat:@"%@, ile czasu potrzebujesz?", SZPersonName(gConfig, _askWho)];
+        NSArray *opts = @[@15, @30, @60];
+        for (NSUInteger i = 0; i < opts.count; i++)
+            [self padButton:[NSString stringWithFormat:@"+ %@", SZFormatMinutes([opts[i] integerValue])] frame:CGRectMake(0, i * 70, w, 60) sel:@selector(askMinutesTapped:) tag:[opts[i] integerValue]];
+    } else {
+        _message.text = [_askKind isEqualToString:@"time"]
+            ? [NSString stringWithFormat:@"Prośba o %@ dla „%@”. Do kogo wysłać?", SZFormatMinutes(_askMinutes), SZAppName(self.bid)]
+            : [NSString stringWithFormat:@"Prośba o dostęp do „%@”. Do kogo wysłać?", SZAppName(self.bid)];
+        NSInteger row = 0;
+        if (SZHasGuardians()) [self padButton:@"👨‍👩‍👧 Do opiekuna" frame:CGRectMake(0, (row++) * 70, w, 60) sel:@selector(askSendTapped:) tag:2];
+        [self padButton:@"🛡 Do admina" frame:CGRectMake(0, (row++) * 70, w, 60) sel:@selector(askSendTapped:) tag:3];
+    }
+    for (UIView *v in [_actions.subviews copy]) [v removeFromSuperview];
+    [self actionButton:@"Wróć" frame:CGRectMake(0, 10, _actions.bounds.size.width, 54) sel:@selector(askBackTapped:) tag:0];
+}
+
+- (void)askMinutesTapped:(UIButton *)b { _askMinutes = b.tag; [self renderAsk]; }
+
+- (void)askBackTapped:(id)sender {
+    [self restoreKeypad];
+    _state = _askBack;
+    [_entry setString:@""];
+    [self render];
+}
+
+// Prośba trafia do ustawień Strażnika i od razu idzie na serwer (mail do admina albo opiekunów).
+- (void)askSendTapped:(UIButton *)b {
+    NSString *key = SZPairKey(_askWho, self.bid);
+    double now = CFAbsoluteTimeGetCurrent();
+    if (now - [SZSub(@"asked")[key] doubleValue] < 600) {
+        [self askBackTapped:nil];
+        [self flash:@"Już poprosiłeś – poczekaj chwilę na odpowiedź."];
+        return;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:SZ_CONFIG_PATH];
+    NSMutableDictionary *cfg = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainersAndLeaves format:NULL error:NULL] : nil;
+    if (![cfg isKindOfClass:[NSMutableDictionary class]]) cfg = [NSMutableDictionary dictionary];
+    SZMigratePeople(cfg);
+    NSMutableDictionary *reqs = [cfg[@"requests"] isKindOfClass:[NSDictionary class]] ? [cfg[@"requests"] mutableCopy] : [NSMutableDictionary dictionary];
+    NSMutableDictionary *r = [@{ @"by": _askWho, @"byName": SZPersonName(cfg, _askWho), @"child": @YES, @"status": @"new",
+                                 @"at": @((long)(now + kCFAbsoluteTimeIntervalSince1970)), @"kind": _askKind,
+                                 @"to": b.tag == 2 ? @"guardians" : @"admin" } mutableCopy];
+    if (self.bid) r[@"bid"] = self.bid;
+    if ([_askKind isEqualToString:@"time"]) { r[@"minutes"] = @(_askMinutes); r[@"pid"] = _askWho; }
+    else r[@"level"] = @1;
+    reqs[[NSString stringWithFormat:@"k%08x", arc4random()]] = r;
+    cfg[@"requests"] = reqs;
+    cfg[@"rev"] = @(SZInt(cfg[@"rev"], 0) + 1);
+    if ([cfg writeToFile:SZ_CONFIG_PATH atomically:YES]) gConfig = cfg;
+    SZSub(@"asked")[key] = @(now); gUsageDirty = YES;
+    gLastSync = 0; // wyślij od razu przy następnym tyknięciu
+    [self restoreKeypad];
+    _state = _askBack;
+    [self render];
+    [self flash:b.tag == 2 ? @"📨 Prośba wysłana do opiekuna!" : @"📨 Prośba wysłana do admina!"];
+}
+
 // Easter egg: między północą a 5 rano Strażnik ziewa.
 - (void)nightNote {
     NSInteger m = SZMinutesNow();
@@ -742,7 +861,18 @@ static void SZHideOverlay(void) {
     if (_purpose == SZPurposeElevate) _purpose = SZPurposeUnlock;
 
     if (_purpose == SZPurposeUnlock) {
-        if (lvl < _required) { [self flash:@"Ten kod ma za niski poziom."]; return; }
+        if (lvl < _required) {
+            [self flash:@"Ten kod ma za niski poziom."];
+            if (lvl == 1 && [self childMayAsk:pid]) {
+                // Dziecko może poprosić o dostęp do tej aplikacji.
+                _askWho = pid;
+                for (UIView *v in [_actions.subviews copy]) [v removeFromSuperview];
+                CGFloat w = _actions.bounds.size.width, half = (w - 10) / 2;
+                [self actionButton:@"Anuluj" frame:CGRectMake(0, 10, half, 54) sel:@selector(cancelTapped:) tag:0];
+                [self actionButton:@"🙋 Poproś o dostęp" frame:CGRectMake(half + 10, 10, half, 54) sel:@selector(askAccessTapped:) tag:0];
+            }
+            return;
+        }
         SZSetSession(self.bid, lvl, pid);
         _who = pid; _session = lvl;
         void (^next)(void) = ^{
@@ -941,7 +1071,6 @@ static void SZPresent(void (^configure)(SZPadController *pad)) {
 
 static NSURLSession *gURLSession;
 static BOOL gSyncing;
-static CFAbsoluteTime gLastSync;
 static NSArray *gAppsCache;
 static CFAbsoluteTime gAppsCacheTime;
 

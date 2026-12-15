@@ -279,19 +279,21 @@
     var t = e.target; if (t && t.getAttribute && t.getAttribute('data-speak')) speak('Ciekawostka dnia. ' + factOfDay());
   });
 
-  // ---------- easter eggi: śnieg w grudniu, „sowa” z klawiatury, gra ----------
-  (function () {
+  // ---------- easter eggi: śnieg w grudniu (mniej płatków, admin może wyłączyć), „sowa” z klawiatury, gra ----------
+  function snowfall(cfg) {
     var d = new Date(), m = d.getMonth() + 1, day = d.getDate();
-    if (m === 12 || (m === 1 && day <= 6)) {
-      for (var i = 0; i < 28; i++) {
-        var f = document.createElement('div'); f.className = 'snow'; f.textContent = '❄';
-        f.style.left = Math.random() * 100 + 'vw'; f.style.fontSize = (8 + Math.random() * 12) + 'px';
-        f.style.animationDuration = (8 + Math.random() * 10) + 's'; f.style.animationDelay = (-Math.random() * 15) + 's';
-        f.style.opacity = 0.5 + Math.random() * 0.5;
-        document.body.appendChild(f);
-      }
+    var on = (m === 12 || (m === 1 && day <= 6)) && !(cfg && cfg.snow === false);
+    var have = document.querySelectorAll('.snow');
+    if (!on) { Array.prototype.forEach.call(have, function (f) { f.parentNode.removeChild(f); }); return; }
+    if (have.length) return;
+    for (var i = 0; i < 10; i++) {
+      var f = document.createElement('div'); f.className = 'snow'; f.textContent = '❄';
+      f.style.left = Math.random() * 100 + 'vw'; f.style.fontSize = (8 + Math.random() * 10) + 'px';
+      f.style.animationDuration = (10 + Math.random() * 10) + 's'; f.style.animationDelay = (-Math.random() * 18) + 's';
+      f.style.opacity = 0.4 + Math.random() * 0.4;
+      document.body.appendChild(f);
     }
-  })();
+  }
   (function () {
     var buf = '';
     document.addEventListener('keydown', function (e) {
@@ -392,6 +394,7 @@
 
   // ================= konto =================
   function start() {
+    snowfall(null);
     if (NATIVE) { nativeLock(); return; }
     call({ action: 'me' }).then(function (r) {
       if (!r.ok) { main.innerHTML = '<div class="card err">' + esc(r.error) + '</div>'; return; }
@@ -601,12 +604,14 @@
     $('refreshBtn').classList.remove('hidden');
     $('status').textContent = 'Opiekun: ' + (g.me.name || '');
     var cfg = g.config, perms = g.perms, u = g.usage || {};
+    snowfall(cfg);
     if (u.day && u.day !== today()) u = {};
     var cb = (cfg.bonus && cfg.bonus.day === today()) ? cfg.bonus : {};
     var h = birthdayBanner(cfg) + factCard(cfg);
     h += '<div class="card"><h2>Cześć, ' + esc(g.me.name) + '!</h2><p class="muted">' +
       (perms.canExtend ? 'Możesz dziś dodać jeszcze <b>' + fmt(perms.quotaLeft) + '</b> (z ' + fmt(perms.maxExtend) + ').' : 'Admin nie pozwolił Ci dodawać czasu.') +
       (perms.canSetHours ? ' Możesz ustawiać godziny dzieci.' : '') + '</p></div>';
+    h += '\u0000KIDREQ\u0000';
     h += '<div class="card"><h2>Dzieci</h2>';
     var kids = people(cfg, 1);
     if (!kids.length) h += '<p class="muted">Admin nie dodał jeszcze dzieci.</p>';
@@ -648,7 +653,24 @@
         '<label class="row"><span>Wiadomość (opcjonalnie)</span><input id="rn" type="text" maxlength="300"></label>' +
         '<button class="primary" id="rSend">Wyślij prośbę</button></div>';
     }
-    var reqs = g.requests || {}, ids = Object.keys(reqs).sort(function (a, b) { return int(reqs[b].at, 0) - int(reqs[a].at, 0); });
+    var reqs = g.requests || {};
+    var kidIds = Object.keys(reqs).filter(function (id) { return reqs[id].child; }).sort(function (a, b) {
+      return (reqs[a].status === 'new' ? 0 : 1) - (reqs[b].status === 'new' ? 0 : 1) || int(reqs[b].at, 0) - int(reqs[a].at, 0);
+    });
+    var kidHtml = '';
+    if (kidIds.length) {
+      kidHtml = '<div class="card"><h2>🙋 Prośby od dzieci</h2>' + kidIds.map(function (id) {
+        var r = reqs[id], app = r.bid ? appName2(apps, r.bid) : '';
+        var what = r.kind === 'time' ? '<b>+' + int(r.minutes, 0) + ' min</b>' + (app ? ' na „' + esc(app) + '”' : '') : 'dostęp do „' + esc(app) + '”';
+        return '<div class="req"><div><b>' + esc(r.byName || 'Dziecko') + '</b> prosi o ' + what + '</div>' +
+          '<div class="muted">' + new Date(int(r.at, 0) * 1000).toLocaleString('pl-PL') + ' · <span class="st-' + esc(r.status) + '">' + esc(STATUS[r.status] || r.status) + '</span>' +
+          (r.decidedBy ? ' · ' + esc(r.decidedBy) : '') + '</div>' +
+          (r.status === 'new' ? '<p>' + (r.kind === 'time' && perms.canExtend ? '<button class="primary" data-gd="approve" data-id="' + esc(id) + '"' + (int(r.minutes, 0) > perms.quotaLeft ? ' disabled' : '') + '>Daj ' + int(r.minutes, 0) + ' min</button> ' : '') +
+            '<button data-gd="forward" data-id="' + esc(id) + '">Przekaż adminowi</button> <button class="danger" data-gd="reject" data-id="' + esc(id) + '">Odrzuć</button></p>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    h = h.split('\u0000KIDREQ\u0000').join(kidHtml);
+    var ids = Object.keys(reqs).filter(function (id) { return !reqs[id].child; }).sort(function (a, b) { return int(reqs[b].at, 0) - int(reqs[a].at, 0); });
     if (ids.length) {
       h += '<div class="card"><h2>Moje prośby</h2>' + ids.map(function (id) {
         var r = reqs[id];
@@ -670,6 +692,9 @@
     });
     Array.prototype.forEach.call(main.querySelectorAll('[data-hours]'), function (b) {
       b.onclick = function () { var id = b.getAttribute('data-hours'); act({ action: 'gsethours', pid: id, from: $('h_' + id + 'f').value, to: $('h_' + id + 't').value }); };
+    });
+    Array.prototype.forEach.call(main.querySelectorAll('[data-gd]'), function (b) {
+      b.onclick = function () { act({ action: 'gdecide', id: b.getAttribute('data-id'), decision: b.getAttribute('data-gd') }); };
     });
     Array.prototype.forEach.call(main.querySelectorAll('[data-ask]'), function (b) {
       b.onclick = function () { $('rb').value = b.getAttribute('data-ask'); $('rk').value = 'level'; $('rk').onchange(); $('rb').scrollIntoView(); };
@@ -698,6 +723,7 @@
       S.data = norm(r);
       S.cfg = norm(JSON.parse(JSON.stringify(r.config || {})));
       S.rev = r.rev; S.newPins = {}; S.dirty = false;
+      snowfall(S.cfg);
       $('savebar').classList.remove('show');
       $('accountBtn').classList.toggle('hidden', NATIVE); $('refreshBtn').classList.remove('hidden');
       $('status').textContent = NATIVE ? (S.data.adminMode ? 'Tryb admina' : 'Ten iPad') : (r.name || 'iPad') + ': ' + ago(r.seen ? r.now - r.seen : 0);
@@ -998,7 +1024,8 @@
             '<p class="muted">Puste = jak w Uprawnieniach → Dzieci.</p>' +
             '<h3>Własny limit dzienny (min)</h3>' + limitsHtml(esc(base));
         } else {
-          h += '<label class="row"><span>Własny limit dodawania czasu (min/dzień)</span><input class="short" type="number" min="0" data-path="' + esc(base) + '|maxExtend" placeholder="jak w Uprawnieniach"></label>';
+          h += '<label class="row"><span>E-mail (prośby dzieci)</span><input type="email" data-path="' + esc(base) + '|email" placeholder="opcjonalnie"></label>' +
+            '<label class="row"><span>Własny limit dodawania czasu (min/dzień)</span><input class="short" type="number" min="0" data-path="' + esc(base) + '|maxExtend" placeholder="jak w Uprawnieniach"></label>';
         }
         h += '<p style="text-align:right"><button class="danger" data-delp="' + esc(x.id) + '">Usuń osobę</button></p></div>';
       });
@@ -1036,13 +1063,15 @@
     });
     var LV = ['bez kodu', 'kod dziecka', 'kod opiekuna', 'kod admina'];
     var h = '<div class="card"><h2>Prośby opiekunów</h2>';
-    if (!ids.length) h += '<p class="muted">Brak próśb. Gdy opiekun o coś poprosi, dostaniesz maila i zobaczysz prośbę tutaj.</p>';
+    if (!ids.length) h += '<p class="muted">Brak próśb. Gdy opiekun albo dziecko o coś poprosi, dostaniesz maila i zobaczysz prośbę tutaj.</p>';
     ids.forEach(function (id) {
       var r = rq[id];
-      var what = r.kind === 'level' ? '„' + appName(r.bid) + '” ma wymagać: <b>' + LV[int(r.level, 0)] + '</b>'
+      var what = r.child ? (r.kind === 'time' ? '<b>+' + int(r.minutes, 0) + ' min</b> na „' + esc(appName(r.bid)) + '”' : 'dostęp do „' + esc(appName(r.bid)) + '” (kodem dziecka)')
+        : r.kind === 'level' ? '„' + appName(r.bid) + '” ma wymagać: <b>' + LV[int(r.level, 0)] + '</b>'
         : r.kind === 'time' ? '<b>+' + int(r.minutes, 0) + ' min</b>' + (r.bid ? ' dla „' + esc(appName(r.bid)) + '”' : '') + (r.pid && S.cfg.people[r.pid] ? ' dla: ' + esc(S.cfg.people[r.pid].name) : '')
         : 'Inna sprawa';
-      h += '<div class="req"><div><b>' + esc(r.byName || 'Opiekun') + '</b> prosi: ' + what + '</div>' +
+      var who = esc(r.byName || 'Opiekun') + (r.child ? ' 🙋 (dziecko' + (r.to === 'guardians' ? ', do opiekunów' : '') + (r.forwardedBy ? ', przekazał(a) ' + esc(r.forwardedBy) : '') + ')' : '');
+      h += '<div class="req"><div><b>' + who + '</b> prosi: ' + what + '</div>' +
         (r.note ? '<div>„' + esc(r.note) + '”</div>' : '') +
         '<div class="muted">' + new Date(int(r.at, 0) * 1000).toLocaleString('pl-PL') + ' · <span class="st-' + esc(r.status) + '">' + esc(STATUS[r.status] || r.status) + '</span></div>' +
         (r.status === 'new' ? '<p><button class="primary" data-ok="' + esc(id) + '">' + (r.kind === 'other' ? 'Oznacz jako załatwione' : 'Akceptuj') + '</button> <button class="danger" data-no="' + esc(id) + '">Odrzuć</button></p>' : '') + '</div>';
@@ -1054,7 +1083,12 @@
         quick(function (cfg) {
           var r = cfg.requests[id]; if (!r) return;
           if (r.kind === 'level' && r.bid) obj(obj(cfg, 'apps'), r.bid).level = int(r.level, 0);
-          if (r.kind === 'time') {
+          if (r.kind === 'time' && r.child) {
+            // Prośba dziecka: czas dla tego dziecka – do jego łącznego limitu i do tej aplikacji.
+            var pid = r.pid || r.by, m = int(r.minutes, 0);
+            addBonusTo(cfg, 'people', pid, m);
+            if (r.bid) addBonusTo(cfg, 'papps', pid + '|' + r.bid, m);
+          } else if (r.kind === 'time') {
             if (r.bid) addBonusTo(cfg, 'apps', r.bid, int(r.minutes, 0));
             else if (r.pid) addBonusTo(cfg, 'people', r.pid, int(r.minutes, 0));
           }
@@ -1109,6 +1143,8 @@
       '<label class="row"><span>iPad pobiera zmiany z panelu co</span><select data-kind="int" data-def="10" data-path="syncMinutes">' +
         [1, 2, 5, 10, 15, 30, 60].map(function (m) { return '<option value="' + m + '">' + fmt(m) + '</option>'; }).join('') + '</select></label>' +
       '<label class="row"><span>Prezent urodzinowy dla dziecka (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="30" data-path="birthdayMinutes"></label>' +
+      '<label class="row"><span>Dziecko może prosić o czas i dostęp (🙋 na iPadzie)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="childRequests"></label>' +
+      '<label class="row"><span>Śnieg w panelu (grudzień – 6 stycznia)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="snow"></label>' +
       '<label class="row"><span>Ciekawostka dnia (na iPadzie i w panelu)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="facts"></label>' +
       '<label class="row"><span>Kod-niespodzianka (easter egg, włącza tryb admina)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="eggCode"></label>' +
       '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Zmiany zapisuje pasek na dole.</p></div>';

@@ -289,7 +289,9 @@ function sz_guardian_view(array $cfg, $usage, $apps, $history, string $gpid): ar
         $children[$pid] = array_intersect_key((array)$p, array_flip(['name', 'from', 'to', 'limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'birthday']));
     }
     $mine = [];
-    foreach ((array)($cfg['requests'] ?? []) as $id => $r) if (($r['by'] ?? '') === $gpid) $mine[$id] = $r;
+    foreach ((array)($cfg['requests'] ?? []) as $id => $r) {
+        if (($r['by'] ?? '') === $gpid || (!empty($r['child']) && ($r['to'] ?? '') === 'guardians')) $mine[$id] = $r;
+    }
     $me = (array)($cfg['people'][$gpid] ?? []);
     return [
         'ok' => true, 'role' => 'guardian',
@@ -363,7 +365,45 @@ function sz_guardian_apply(array $cfg, $usage, string $gpid, string $action, arr
         $cfg['requests'] = $reqs;
         return [$cfg, 'Prośba wysłana do admina.'];
     }
+    if ($action === 'gdecide') {
+        // Prośba dziecka do opiekunów: spełnij (w swoim limicie dodawania czasu), odrzuć albo przekaż adminowi.
+        $id = (string)($req['id'] ?? '');
+        $r = $cfg['requests'][$id] ?? null;
+        if (!is_array($r) || empty($r['child']) || ($r['to'] ?? '') !== 'guardians' || ($r['status'] ?? '') !== 'new') throw new InvalidArgumentException('Tej prośby nie można już zmienić.');
+        $decision = (string)($req['decision'] ?? '');
+        if ($decision === 'approve') {
+            if (($r['kind'] ?? '') !== 'time') throw new InvalidArgumentException('O dostępie do aplikacji decyduje admin – przekaż mu prośbę.');
+            if (!$perms['canExtend']) throw new InvalidArgumentException('Admin nie pozwolił Ci dodawać czasu.');
+            $m = (int)($r['minutes'] ?? 0);
+            if ($m > $perms['quotaLeft']) throw new InvalidArgumentException('Możesz dziś dodać jeszcze ' . $perms['quotaLeft'] . ' min.');
+            $cfg = sz_apply_child_time($cfg, $r, $m);
+            $b = (array)$cfg['bonus']; $b['by'][$gpid] = (int)($b['by'][$gpid] ?? 0) + $m; $cfg['bonus'] = $b;
+            $cfg['requests'][$id]['status'] = 'approved';
+            $msg = 'Dodano ' . $m . ' min dla: ' . ($r['byName'] ?? 'dziecka');
+        } elseif ($decision === 'forward') {
+            $cfg['requests'][$id]['to'] = 'admin';
+            $cfg['requests'][$id]['forwardedBy'] = $gname;
+            $msg = 'Przekazano adminowi.';
+        } else {
+            $cfg['requests'][$id]['status'] = 'rejected';
+            $msg = 'Odrzucono.';
+        }
+        $cfg['requests'][$id]['decidedBy'] = $gname;
+        $cfg['requests'][$id]['decided'] = time();
+        return [$cfg, $msg];
+    }
     throw new InvalidArgumentException('Nieznana akcja.');
+}
+
+// Czas dla dziecka z prośby: dziś do jego łącznego limitu i do tej aplikacji (dla tego dziecka).
+function sz_apply_child_time(array $cfg, array $r, int $m): array {
+    $b = (array)($cfg['bonus'] ?? []);
+    if (($b['day'] ?? '') !== sz_today()) $b = ['day' => sz_today()];
+    $pid = (string)($r['pid'] ?? $r['by'] ?? '');
+    if ($pid !== '') $b['people'][$pid] = (int)($b['people'][$pid] ?? 0) + $m;
+    if (!empty($r['bid']) && $pid !== '') { $k = $pid . '|' . $r['bid']; $b['papps'][$k] = (int)($b['papps'][$k] ?? 0) + $m; }
+    $cfg['bonus'] = $b;
+    return $cfg;
 }
 
 // ---------------------------------------------------------------- e-mail do admina o nowych prośbach
@@ -383,26 +423,43 @@ function sz_notify_requests(PDO $db, array $dev, array $cfg) {
     if (!$reqs || empty($dev['user_id'])) return;
     $sent = sz_json_decode($dev['notified'] ?? '') ?: [];
     $new = [];
-    foreach ($reqs as $id => $r) if (($r['status'] ?? '') === 'new' && !in_array($id, $sent, true)) $new[$id] = $r;
+    foreach ($reqs as $id => $r) {
+        if (($r['status'] ?? '') !== 'new') continue;
+        $key = $id . '>' . ($r['to'] ?? 'admin'); // przekazanie adminowi to nowy mail
+        if (!in_array($key, $sent, true)) $new[$key] = $r;
+    }
     if (!$new) return;
     $st = $db->prepare('SELECT email FROM sz_users WHERE id = ?');
     $st->execute([$dev['user_id']]);
-    $email = (string)$st->fetchColumn();
+    $adminEmail = (string)$st->fetchColumn();
+    $guardianEmails = [];
+    foreach ((array)($cfg['people'] ?? []) as $p) {
+        if ((int)($p['rank'] ?? 1) === 2 && !empty($p['email']) && filter_var($p['email'], FILTER_VALIDATE_EMAIL)) $guardianEmails[] = $p['email'];
+    }
     $apps = [];
     foreach ((array)sz_json_decode($dev['apps'] ?? '') as $a) if (isset($a['bid'])) $apps[$a['bid']] = $a['name'] ?? $a['bid'];
     $levels = [0 => 'bez kodu', 1 => 'kod dziecka', 2 => 'kod opiekuna', 3 => 'kod admina'];
-    $panel = (sz_https() ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '') . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
-    foreach ($new as $id => $r) {
+    $panel = (sz_https() ? 'https' : 'http') . '://' . explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0] . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    foreach ($new as $key => $r) {
         $app = $apps[$r['bid'] ?? ''] ?? ($r['bid'] ?? '');
-        $what = $r['kind'] === 'level' ? 'aplikacja „' . $app . '” ma wymagać: ' . ($levels[(int)($r['level'] ?? 0)] ?? '?')
-              : ($r['kind'] === 'time' ? 'dodatkowe ' . (int)($r['minutes'] ?? 0) . ' min' . ($app ? ' dla „' . $app . '”' : '') : 'inna sprawa');
-        $body = "Opiekun " . ($r['byName'] ?? '') . " (iPad: " . ($dev['name'] ?: $dev['code']) . ") prosi:\n\n" . $what .
-                (!empty($r['note']) ? "\n\nWiadomość: " . $r['note'] : '') .
-                "\n\nZaakceptuj albo odrzuć w panelu: " . $panel . " (zakładka Prośby).\n\n— Strażnik";
-        sz_mail($email, 'Strażnik: prośba od ' . ($r['byName'] ?? 'opiekuna'), $body);
-        $sent[] = $id;
+        $child = !empty($r['child']);
+        if ($child) {
+            $what = ($r['kind'] ?? '') === 'time' ? 'dodatkowe ' . (int)($r['minutes'] ?? 0) . ' min' . ($app ? ' na „' . $app . '”' : '') : 'dostęp do „' . $app . '”';
+            $body = ($r['byName'] ?? 'Dziecko') . " prosi o " . $what . " (iPad: " . ($dev['name'] ?: $dev['code']) . ").";
+        } else {
+            $what = $r['kind'] === 'level' ? 'aplikacja „' . $app . '” ma wymagać: ' . ($levels[(int)($r['level'] ?? 0)] ?? '?')
+                  : ($r['kind'] === 'time' ? 'dodatkowe ' . (int)($r['minutes'] ?? 0) . ' min' . ($app ? ' dla „' . $app . '”' : '') : 'inna sprawa');
+            $body = "Opiekun " . ($r['byName'] ?? '') . " (iPad: " . ($dev['name'] ?: $dev['code']) . ") prosi:\n\n" . $what;
+        }
+        if (!empty($r['note'])) $body .= "\n\nWiadomość: " . $r['note'];
+        if (!empty($r['forwardedBy'])) $body .= "\n\nPrzekazane przez: " . $r['forwardedBy'];
+        $toGuardians = ($r['to'] ?? 'admin') === 'guardians' && $guardianEmails;
+        $body .= "\n\nOdpowiedz w panelu: " . $panel . ($toGuardians ? " (zaloguj się jako opiekun)." : " (zakładka Prośby).") . "\n\n— Strażnik";
+        $subject = 'Strażnik: prośba od ' . ($r['byName'] ?? ($child ? 'dziecka' : 'opiekuna'));
+        foreach ($toGuardians ? $guardianEmails : [$adminEmail] as $to) sz_mail($to, $subject, $body);
+        $sent[] = $key;
     }
-    $db->prepare('UPDATE sz_devices SET notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -200)), $dev['id']]);
+    $db->prepare('UPDATE sz_devices SET notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -300)), $dev['id']]);
 }
 
 function sz_cut(string $s, int $len): string {

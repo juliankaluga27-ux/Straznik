@@ -171,7 +171,7 @@ static BOOL SZAdminModeActive(void) {
     if (self.gpid) {
         // Opiekun: tylko jego akcje, sprawdzane tutaj, nie w stronie.
         if ([action isEqualToString:@"gget"]) return [self guardianGet];
-        if ([@[@"gaddtime", @"gsethours", @"grequest"] containsObject:action]) return [self guardianApply:action body:b];
+        if ([@[@"gaddtime", @"gsethours", @"grequest", @"gdecide"] containsObject:action]) return [self guardianApply:action body:b];
         return SZFail(403, @"Tego może dokonać tylko admin.");
     }
     if ([action isEqualToString:@"get"]) return [self get];
@@ -361,7 +361,10 @@ static BOOL SZAdminModeActive(void) {
     }
     NSMutableDictionary *mine = [NSMutableDictionary dictionary];
     NSDictionary *reqs = [cfg[@"requests"] isKindOfClass:[NSDictionary class]] ? cfg[@"requests"] : @{};
-    for (NSString *rid in reqs) if ([reqs[rid][@"by"] isEqual:self.gpid]) mine[rid] = reqs[rid];
+    for (NSString *rid in reqs) {
+        NSDictionary *r = reqs[rid];
+        if ([r[@"by"] isEqual:self.gpid] || (SZBool(r[@"child"], NO) && [r[@"to"] isEqual:@"guardians"])) mine[rid] = r;
+    }
     NSDictionary *l1 = [cfg[@"levels"][@"1"] isKindOfClass:[NSDictionary class]] ? cfg[@"levels"][@"1"] : @{};
     NSMutableDictionary *lv1 = [l1 mutableCopy]; if (!lv1[@"name"]) lv1[@"name"] = @"Dziecko";
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970;
@@ -415,6 +418,39 @@ static BOOL SZAdminModeActive(void) {
         if (to.length) child[@"to"] = to; else [child removeObjectForKey:@"to"];
         people[pid] = child;
         msg = [NSString stringWithFormat:@"Godziny zapisane: %@", SZPersonName(cfg, pid)];
+    } else if ([action isEqualToString:@"gdecide"]) {
+        // Prośba dziecka do opiekunów: spełnij w swoim limicie, odrzuć albo przekaż adminowi.
+        NSString *rid = [b[@"id"] isKindOfClass:[NSString class]] ? b[@"id"] : @"";
+        NSMutableDictionary *reqs = SZMut(cfg, @"requests");
+        NSMutableDictionary *r = [reqs[rid] isKindOfClass:[NSDictionary class]] ? [reqs[rid] mutableCopy] : nil;
+        if (!r || !SZBool(r[@"child"], NO) || ![r[@"to"] isEqual:@"guardians"] || ![r[@"status"] isEqual:@"new"]) return SZFail(400, @"Tej prośby nie można już zmienić.");
+        NSString *decision = [b[@"decision"] isKindOfClass:[NSString class]] ? b[@"decision"] : @"";
+        if ([decision isEqualToString:@"approve"]) {
+            if (![r[@"kind"] isEqual:@"time"]) return SZFail(400, @"O dostępie do aplikacji decyduje admin – przekaż mu prośbę.");
+            if (!SZBool(perms[@"canExtend"], NO)) return SZFail(403, @"Admin nie pozwolił Ci dodawać czasu.");
+            NSInteger m = SZInt(r[@"minutes"], 0);
+            if (m > SZInt(perms[@"quotaLeft"], 0)) return SZFail(400, [NSString stringWithFormat:@"Możesz dziś dodać jeszcze %ld min.", (long)SZInt(perms[@"quotaLeft"], 0)]);
+            NSMutableDictionary *bonus = SZMut(cfg, @"bonus");
+            if (![bonus[@"day"] isEqual:SZToday()]) { [bonus removeAllObjects]; bonus[@"day"] = SZToday(); }
+            NSString *pid = [r[@"pid"] isKindOfClass:[NSString class]] ? r[@"pid"] : r[@"by"];
+            NSMutableDictionary *pp = SZMut(bonus, @"people"); pp[pid] = @(SZInt(pp[pid], 0) + m);
+            if ([r[@"bid"] isKindOfClass:[NSString class]]) {
+                NSString *k = [NSString stringWithFormat:@"%@|%@", pid, r[@"bid"]];
+                NSMutableDictionary *pa = SZMut(bonus, @"papps"); pa[k] = @(SZInt(pa[k], 0) + m);
+            }
+            NSMutableDictionary *by = SZMut(bonus, @"by"); by[self.gpid] = @(SZInt(by[self.gpid], 0) + m);
+            r[@"status"] = @"approved";
+            msg = [NSString stringWithFormat:@"Dodano %ld min dla: %@", (long)m, r[@"byName"] ?: @"dziecka"];
+        } else if ([decision isEqualToString:@"forward"]) {
+            r[@"to"] = @"admin"; r[@"forwardedBy"] = SZPersonName(cfg, self.gpid);
+            msg = @"Przekazano adminowi.";
+        } else {
+            r[@"status"] = @"rejected";
+            msg = @"Odrzucono.";
+        }
+        r[@"decidedBy"] = SZPersonName(cfg, self.gpid);
+        r[@"decided"] = @((long)(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970));
+        reqs[rid] = r;
     } else {
         if (!SZBool(perms[@"canRequest"], YES)) return SZFail(403, @"Admin wyłączył prośby.");
         NSString *kind = [@[@"level", @"time", @"other"] containsObject:b[@"kind"]] ? b[@"kind"] : @"other";

@@ -58,6 +58,25 @@ Kod wyższego poziomu otwiera też aplikacje niższych poziomów.
 
 **Synchronizacja.** To, co ile minut iPad pobiera zmiany z panelu (1–60), ustawisz w zakładce Ogólne.
 
+## Prośby dziecka (od 1.5.0)
+
+Na ekranie „Zablokowane” dziecko ma przycisk **🙋 Poproś** i wybiera, ile minut chce. Gdy wpisze swój kod do aplikacji, która wymaga wyższego poziomu, może stuknąć **🙋 Poproś o dostęp**.
+
+- Prośba o czas idzie do opiekunów, jeśli jacyś są, a w innym przypadku do admina. Prośba o dostęp zawsze idzie do admina.
+- Mail dostaje opiekun, który ma wpisany e-mail w zakładce Osoby. Gdy żaden opiekun nie ma e-maila, mail idzie do admina.
+- Opiekun w swoim panelu może dać czas (w swoim dziennym limicie), odrzucić prośbę albo przekazać ją adminowi. Admin widzi wszystkie prośby dzieci w zakładce Prośby.
+- Ta sama prośba o tę samą aplikację może iść najwyżej raz na 10 minut. Prośby dziecka wyłączysz w zakładce Ogólne.
+
+## Aplikacja Strażnik Panel na telefon (AltStore, KSign)
+
+Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
+
+1. W AltStore, SideStore, KSign albo Feather dodaj źródło `https://juliankaluga27-ux.github.io/cydia-repo/altstore.json`.
+2. Zainstaluj **Strażnik Panel**. Plik IPA jest niepodpisany, więc AltStore albo KSign podpisze go Twoim certyfikatem.
+3. Aplikacja otwiera `https://multiplicatingkid.pl/guarder/`. Logujesz się jako admin albo opiekun i aplikacja pamięta logowanie.
+
+Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
+
 ### Easter eggi
 
 - **Potrząśnij iPadem na ekranie „Czas minął”:** kłódka spada, a Strażnik daje znać, że nie śpi.
@@ -69,7 +88,7 @@ Kod wyższego poziomu otwiera też aplikacje niższych poziomów.
 - **Kod-niespodzianka** wpisany w dowolne pole kodu Strażnika włącza tryb admina. Admin może go wyłączyć w zakładce Ogólne. W kodzie źródłowym jest tylko jego skrót.
 - **`3141` w polu kodu:** „π-ękny wynik!”.
 - **Między północą a 5 rano** Strażnik ziewa i przypomina, że pora spać.
-- **Od 1 grudnia do 6 stycznia** w panelu pada śnieg.
+- **Od 1 grudnia do 6 stycznia** w panelu pada śnieg (kilka płatków). Wyłączysz go w zakładce Ogólne.
 - **Wpisanie `sowa` na klawiaturze w panelu:** przez ekran przelatuje sowa.
 
 ## Aplikacja Strażnik (od 1.3.0)

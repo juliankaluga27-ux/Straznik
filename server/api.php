@@ -310,7 +310,8 @@ case 'glogout': {
 case 'gget':
 case 'gaddtime':
 case 'gsethours':
-case 'grequest': {
+case 'grequest':
+case 'gdecide': {
     $t = (string)($_COOKIE['sz_gsession'] ?? '');
     if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się jako opiekun.');
     $db->beginTransaction();
@@ -334,7 +335,7 @@ case 'grequest': {
     $cfg['rev'] = $rev;
     $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
     $db->commit();
-    if ($action === 'grequest') sz_notify_requests($db, $d, $cfg);
+    if ($action === 'grequest' || $action === 'gdecide') sz_notify_requests($db, $d, $cfg);
     sz_out(200, ['ok' => true, 'msg' => $msg]);
 }
 

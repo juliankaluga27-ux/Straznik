@@ -1,22 +1,21 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "date": "2026-12-15",
   "minPhp": "7.0",
   "changes": [
-    "Wiele dzieci i opiekunów, każdy z własnym kodem",
-    "Panel opiekuna z uprawnieniami ustawianymi przez admina",
-    "Prośby opiekunów do admina wysyłane mailem",
-    "Ustawienie, co ile iPad pobiera zmiany",
-    "Ciekawostka dnia z czytaniem na głos",
-    "Easter eggi: urodziny, odznaki, Nocny Strażnik, gra, śnieg i inne"
+    "Dziecko może prosić o czas albo dostęp – do opiekuna lub admina",
+    "Opiekun daje czas z prośby dziecka, odrzuca ją albo przekazuje adminowi",
+    "Maile o prośbach dzieci do opiekunów z wpisanym e-mailem",
+    "Mniej płatków śniegu i przełącznik śniegu w Ogólnych",
+    "Aplikacja Strażnik Panel na telefon (AltStore, KSign)"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
-    "INSTRUKCJA.txt": "3b6e2ea55a64104853c17606d94c6549326cba58c37ff1910d0e179d4470bda7",
-    "api.php": "d072343f1128111cc084ea3a762ceb39adc88ee10dab060c530b92111905edb5",
+    "INSTRUKCJA.txt": "037338d77599d4f7a975254198310a74d0280c9cc2c09096fd3de8f1ccae98d6",
+    "api.php": "bb565d513487b3b55eb187e099b0f518fd4682485f7faf7f02e0404a8a5de7d3",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "033f670863236c10575bee234b989ddd01d3236aae1ea59adbb7453f3c209958",
-    "lib.php": "c6506713eaa9de8a4997819e151134210d884916a5508207628cf82bbb343677"
+    "index.html": "8cef048221e94783da0119954a5529a47d3747d02e3f0ab4f011783f0d421669",
+    "lib.php": "c59b5e1ea3702c311179e34a6d838cdd8c126f9604f7802df312d43ccad022af"
   }
 }

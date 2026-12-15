@@ -3,7 +3,7 @@ name: Wydanie
 on:
   push:
     branches: [main]
-    paths: ['dist/*.deb']
+    paths: ['dist/*.deb', 'dist/*.ipa']
   workflow_dispatch:
 
 permissions:
@@ -24,8 +24,16 @@ jobs:
             [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
             [[ "$(basename "$deb")" == "Straznik-${version}-Legacy-ARMv7.deb" ]]
             tag="v${version}"
-            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then continue; fi
-            gh release create "$tag" "$deb" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            ipa="dist/StraznikPanel-${version}.ipa"
+            files=("$deb"); [[ -f "$ipa" ]] && files+=("$ipa")
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              # Wydanie już jest – dołóż aplikację Strażnik Panel, jeśli jej brakuje.
+              if [[ -f "$ipa" ]] && ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "$(basename "$ipa")"; then
+                gh release upload "$tag" "$ipa" --repo "$GITHUB_REPOSITORY"
+              fi
+              continue
+            fi
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --prerelease --title "Strażnik ${version}" \
-              --notes "Tweak kontroli rodzicielskiej dla iPada z iOS 9 (ARMv7, rootful). Źródło Cydii: https://juliankaluga27-ux.github.io/cydia-repo/rootful/"
+              --notes "Tweak kontroli rodzicielskiej dla iPada z iOS 9 (ARMv7, rootful). Źródło Cydii: https://juliankaluga27-ux.github.io/cydia-repo/rootful/ · Aplikacja Strażnik Panel (AltStore/KSign): https://juliankaluga27-ux.github.io/cydia-repo/altstore.json"
           done
