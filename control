@@ -1,6 +1,6 @@
 Package: pl.juliankaluga.straznik
 Name: Strażnik – kontrola rodzicielska
-Version: 1.3.0
+Version: 1.4.0
 Architecture: iphoneos-arm
 Description: Blokada aplikacji kodem z 3 poziomami uprawnień, limity czasu (także na dni tygodnia), dozwolone godziny i dodawanie czasu w granicach ustalonych przez admina. Tryb admina, zdalny panel admina przez przeglądarkę. Ustawienia: Ustawienia → Strażnik.
 Maintainer: juliankaluga27-ux

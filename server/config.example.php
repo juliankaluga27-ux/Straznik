@@ -14,4 +14,7 @@ return [
     // false = aktualizacje tylko ręcznie (Konto → Aktualizacje panelu).
     'auto_update' => true,
     'update_check_hours' => 6,
+
+    // Adres nadawcy maili z prośbami opiekunów (domyślnie noreply@twoja-domena).
+    // 'mail_from' => 'noreply@multiplicatingkid.pl',
 ];

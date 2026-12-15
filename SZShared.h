@@ -119,7 +119,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.3.0"
+#define SZ_VERSION            @"1.4.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"
@@ -153,7 +153,7 @@ static inline NSString *SZFormatDeviceCode(NSString *code) {
 #define SZ_DEVICE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.device.plist"
 #define SZ_APPS_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.apps.plist"
 #define SZ_DONE_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.done.plist"
-#define SZ_SYNC_INTERVAL      600   // pobieranie ustawień z panelu co 10 minut
+#define SZ_HISTORY_PATH       @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.history.plist"
 
 #pragma mark - Kod blokady iPada dla trybu admina
 // Kod blokady iPada jest zaszyfrowany kluczem z kodu trybu admina. Bez kodu admina nie da się go odczytać.
@@ -200,4 +200,86 @@ static inline NSString *SZLoadDevicePasscode(NSString *adminPin) {
     NSString *pass = dec ? [[NSString alloc] initWithData:dec encoding:NSUTF8StringEncoding] : nil;
     if (!pass || ![SZDevicePassHash(pass) isEqualToString:d[@"check"]]) return nil;
     return pass;
+}
+
+#pragma mark - Osoby (od 1.4): wiele dzieci (ranga 1) i opiekunów (ranga 2), każda z własnym kodem
+
+// Co ile minut iPad pobiera zmiany z panelu (ustawienie "syncMinutes", 1–60, domyślnie 10).
+static inline NSTimeInterval SZSyncInterval(NSDictionary *cfg) {
+    NSInteger m = SZInt(cfg[@"syncMinutes"], 10);
+    return MAX(1, MIN(60, m)) * 60.0;
+}
+
+// Stare kody poziomów 1 i 2 zamieniają się w osoby "c1" (dziecko) i "g1" (opiekun). Zwraca YES, gdy coś zmieniono.
+static inline BOOL SZMigratePeople(NSMutableDictionary *cfg) {
+    if ([cfg[@"people"] isKindOfClass:[NSDictionary class]]) return NO;
+    NSMutableDictionary *people = [NSMutableDictionary dictionary];
+    NSDictionary *pins = [cfg[@"pins"] isKindOfClass:[NSDictionary class]] ? cfg[@"pins"] : @{};
+    NSDictionary *levels = [cfg[@"levels"] isKindOfClass:[NSDictionary class]] ? cfg[@"levels"] : @{};
+    NSString *n1 = levels[@"1"][@"name"], *n2 = levels[@"2"][@"name"];
+    NSMutableDictionary *c1 = [@{ @"rank": @1, @"name": ([n1 isKindOfClass:[NSString class]] && [n1 length]) ? n1 : @"Dziecko" } mutableCopy];
+    NSMutableDictionary *g1 = [@{ @"rank": @2, @"name": ([n2 isKindOfClass:[NSString class]] && [n2 length]) ? n2 : @"Opiekun" } mutableCopy];
+    if ([pins[@"1"] isKindOfClass:[NSString class]]) c1[@"pin"] = pins[@"1"];
+    if ([pins[@"2"] isKindOfClass:[NSString class]]) g1[@"pin"] = pins[@"2"];
+    people[@"c1"] = c1;
+    people[@"g1"] = g1;
+    cfg[@"people"] = people;
+    if ([cfg[@"pins"] isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *np = [cfg[@"pins"] mutableCopy];
+        [np removeObjectForKey:@"1"]; [np removeObjectForKey:@"2"];
+        cfg[@"pins"] = np;
+    }
+    return YES;
+}
+
+// Osoba po kodzie: @{id, rank, name}. Admin to id "admin" z rangą 3.
+static inline NSDictionary *SZPersonForPIN(NSDictionary *cfg, NSString *pin) {
+    NSString *h = SZHashPIN(pin);
+    if (!h) return nil;
+    NSString *admin = cfg[@"pins"][@"3"];
+    if ([admin isKindOfClass:[NSString class]] && [admin isEqualToString:h]) return @{ @"id": @"admin", @"rank": @3, @"name": @"Admin" };
+    NSDictionary *people = [cfg[@"people"] isKindOfClass:[NSDictionary class]] ? cfg[@"people"] : @{};
+    for (NSString *pid in people) {
+        NSDictionary *p = people[pid];
+        if (![p isKindOfClass:[NSDictionary class]]) continue;
+        if ([p[@"pin"] isKindOfClass:[NSString class]] && [p[@"pin"] isEqualToString:h]) {
+            NSInteger r = MAX(1, MIN(2, SZInt(p[@"rank"], 1)));
+            NSString *name = [p[@"name"] isKindOfClass:[NSString class]] && [p[@"name"] length] ? p[@"name"] : SZDefaultLevelName(r);
+            return @{ @"id": pid, @"rank": @(r), @"name": name };
+        }
+    }
+    return nil;
+}
+
+static inline NSDictionary *SZPerson(NSDictionary *cfg, NSString *pid) {
+    NSDictionary *p = pid ? cfg[@"people"][pid] : nil;
+    return [p isKindOfClass:[NSDictionary class]] ? p : nil;
+}
+
+static inline NSString *SZPersonName(NSDictionary *cfg, NSString *pid) {
+    if ([pid isEqualToString:@"admin"]) return @"Admin";
+    NSString *n = SZPerson(cfg, pid)[@"name"];
+    return [n isKindOfClass:[NSString class]] && n.length ? n : @"Osoba";
+}
+
+// Reguły osoby: ustawienia rangi (levels.1 / levels.2) nadpisane własnymi polami osoby (limity, godziny, limit dodawania).
+static inline NSDictionary *SZPersonRule(NSDictionary *cfg, NSString *pid, NSInteger rank) {
+    NSMutableDictionary *r = [NSMutableDictionary dictionary];
+    NSDictionary *lv = cfg[@"levels"][[NSString stringWithFormat:@"%ld", (long)rank]];
+    if ([lv isKindOfClass:[NSDictionary class]]) [r addEntriesFromDictionary:lv];
+    NSDictionary *p = SZPerson(cfg, pid);
+    NSArray *own = @[@"limit", @"limit1", @"limit2", @"limit3", @"limit4", @"limit5", @"limit6", @"limit7", @"from", @"to", @"maxExtend"];
+    for (NSString *k in own) {
+        id v = p[k];
+        if (v && !([v isKindOfClass:[NSString class]] && [v length] == 0)) r[k] = v;
+    }
+    return r;
+}
+
+// Urodziny osoby dziś? Pole "birthday": "MM-DD" albo "RRRR-MM-DD".
+static inline BOOL SZBirthdayToday(NSDictionary *person) {
+    NSString *b = [person[@"birthday"] isKindOfClass:[NSString class]] ? person[@"birthday"] : nil;
+    if (b.length < 5) return NO;
+    NSString *md = [b substringFromIndex:b.length - 5];
+    return [md isEqualToString:[SZToday() substringFromIndex:5]];
 }

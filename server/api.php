@@ -93,9 +93,16 @@ case 'sync': {
     if (is_array($req['usage'] ?? null)) { $sets[] = 'usage_json = ?'; $vals[] = sz_json_encode($req['usage']); }
     if (is_array($req['apps'] ?? null)) { $sets[] = 'apps = ?'; $vals[] = sz_json_encode(array_slice($req['apps'], 0, 1000)); }
     if (isset($req['version'])) { $sets[] = 'version = ?'; $vals[] = substr((string)$req['version'], 0, 20); }
+    if (is_array($req['history'] ?? null)) { $sets[] = 'history = ?'; $vals[] = sz_json_encode(array_slice($req['history'], -60, null, true)); }
     $vals[] = $code;
     $db->prepare('UPDATE sz_devices SET ' . implode(', ', $sets) . ' WHERE code = ?')->execute($vals);
     $db->commit();
+    // Nowe prośby opiekuna wysłane z iPada → mail do admina.
+    if ($newCfg !== null) {
+        $st = $db->prepare('SELECT * FROM sz_devices WHERE code = ?');
+        $st->execute([$code]);
+        if ($row = $st->fetch()) sz_notify_requests($db, $row, $newCfg);
+    }
     sz_out(200, $resp);
 }
 
@@ -239,6 +246,7 @@ case 'get': {
         'seen' => (int)$d['seen_at'],
         'now' => $now,
         'version' => $d['version'] ?: '',
+        'history' => sz_json_decode($d['history'] ?? '') ?: new stdClass(),
     ]);
 }
 
@@ -254,28 +262,80 @@ case 'save': {
         sz_fail(409, 'Ustawienia zmieniły się w międzyczasie (np. na iPadzie). Panel odświeży dane.');
     }
     $old = sz_json_decode($d['config']) ?: [];
-    unset($cfg['pinsSet']);
-    $pins = (array)($old['pins'] ?? []);
-    foreach ((array)($req['newPins'] ?? []) as $level => $pin) {
-        $level = (string)$level;
-        if (!in_array($level, ['1', '2', '3', 'mode'], true)) continue;
-        $pin = (string)$pin;
-        if ($pin === '') {
-            if ($level === '3') { $db->rollBack(); sz_fail(400, 'Kodu admina nie można usunąć.'); }
-            unset($pins[$level]);
-            continue;
-        }
-        if (!sz_valid_pin($pin)) { $db->rollBack(); sz_fail(400, 'Kod musi mieć od 4 do 8 cyfr.'); }
-        $pins[$level] = sz_pin_hash($pin);
-    }
-    $vals = array_values(array_filter($pins));
-    if (count($vals) !== count(array_unique($vals))) { $db->rollBack(); sz_fail(400, 'Każdy poziom musi mieć inny kod.'); }
-    $cfg['pins'] = $pins;
+    try { $cfg = sz_merge_pins($old, $cfg, (array)($req['newPins'] ?? [])); }
+    catch (InvalidArgumentException $e) { $db->rollBack(); sz_fail(400, $e->getMessage()); }
     $rev = (int)$d['rev'] + 1;
     $cfg['rev'] = $rev;
     $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
     $db->commit();
     sz_out(200, ['ok' => true, 'rev' => $rev, 'config' => sz_public_config($cfg)]);
+}
+
+// ================= opiekun (kod iPada + własny kod opiekuna) =================
+case 'glogin': {
+    $code = sz_device_code($req['device'] ?? '');
+    if (sz_limited('glogin-ip', sz_ip(), 30, 3600) || sz_limited('glogin', $code, 5, 900)) sz_fail(429, 'Za dużo prób. Spróbuj za 15 minut.');
+    $st = $db->prepare('SELECT id, config FROM sz_devices WHERE code = ?');
+    $st->execute([$code]);
+    $d = $st->fetch();
+    $cfg = $d ? sz_migrate_people(sz_json_decode($d['config']) ?: []) : [];
+    $pin = (string)($req['pin'] ?? '');
+    $gpid = null;
+    if ($d && sz_valid_pin($pin)) {
+        foreach ((array)($cfg['people'] ?? []) as $pid => $p) {
+            if ((int)($p['rank'] ?? 1) === 2 && !empty($p['pin']) && hash_equals((string)$p['pin'], sz_pin_hash($pin))) { $gpid = (string)$pid; break; }
+        }
+    }
+    if (!$gpid) {
+        sz_record_fail('glogin', $code); sz_record_fail('glogin-ip', sz_ip());
+        sz_fail(403, 'Błędny kod urządzenia albo kod opiekuna.');
+    }
+    sz_clear_fails('glogin', $code);
+    $token = bin2hex(random_bytes(32));
+    $db->prepare('DELETE FROM sz_gsessions WHERE expires_at < ?')->execute([$now]);
+    $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], $gpid, hash('sha256', $token), $now + SZ_SESSION_SHORT]);
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    header('Set-Cookie: sz_gsession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
+    sz_out(200, ['ok' => true, 'role' => 'guardian']);
+}
+
+case 'glogout': {
+    $t = (string)($_COOKIE['sz_gsession'] ?? '');
+    if ($t !== '') $db->prepare('DELETE FROM sz_gsessions WHERE token_hash = ?')->execute([hash('sha256', $t)]);
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    header('Set-Cookie: sz_gsession=; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Path=' . $path . '; HttpOnly; SameSite=Strict', false);
+    sz_out(200, ['ok' => true]);
+}
+
+case 'gget':
+case 'gaddtime':
+case 'gsethours':
+case 'grequest': {
+    $t = (string)($_COOKIE['sz_gsession'] ?? '');
+    if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się jako opiekun.');
+    $db->beginTransaction();
+    $st = $db->prepare('SELECT d.*, g.pid AS gpid FROM sz_gsessions g JOIN sz_devices d ON d.id = g.device_id WHERE g.token_hash = ? AND g.expires_at > ? FOR UPDATE');
+    $st->execute([hash('sha256', $t), $now]);
+    $d = $st->fetch();
+    if (!$d) { $db->rollBack(); sz_fail(401, 'Sesja opiekuna wygasła. Zaloguj się ponownie.'); }
+    $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
+    $gpid = (string)$d['gpid'];
+    if ((int)($cfg['people'][$gpid]['rank'] ?? 0) !== 2) { $db->rollBack(); sz_fail(401, 'Tego opiekuna już nie ma. Zapytaj admina.'); }
+    $usage = sz_json_decode($d['usage_json']);
+    if ($action === 'gget') {
+        $db->commit();
+        $v = sz_guardian_view($cfg, $usage, sz_json_decode($d['apps']), sz_json_decode($d['history'] ?? ''), $gpid);
+        $v['device'] = ['name' => $d['name'] ?: 'iPad', 'seen' => (int)$d['seen_at'], 'now' => $now];
+        sz_out(200, $v);
+    }
+    try { list($cfg, $msg) = sz_guardian_apply($cfg, $usage, $gpid, $action, $req); }
+    catch (InvalidArgumentException $e) { $db->rollBack(); sz_fail(400, $e->getMessage()); }
+    $rev = (int)$d['rev'] + 1;
+    $cfg['rev'] = $rev;
+    $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
+    $db->commit();
+    if ($action === 'grequest') sz_notify_requests($db, $d, $cfg);
+    sz_out(200, ['ok' => true, 'msg' => $msg]);
 }
 
 default:

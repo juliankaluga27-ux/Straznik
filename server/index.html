@@ -67,6 +67,29 @@
   .pinpad { max-width:320px; margin:0 auto; text-align:center; }
   .pinpad input { font-size:28px; text-align:center; letter-spacing:6px; width:100%; }
   body.native header { padding-top:24px; }
+  input.bigtime { font-size:22px; padding:10px 12px; min-width:140px; text-align:center; }
+  .timepair { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  .timepair label { display:flex; flex-direction:column; font-size:14px; color:var(--muted); gap:4px; }
+  .badges { font-size:20px; letter-spacing:2px; }
+  .person { border-top:1px solid var(--line); padding:12px 0; }
+  .person:first-of-type { border-top:0; }
+  .count { background:var(--bad); color:#fff; border-radius:10px; padding:0 6px; font-size:12px; margin-left:4px; }
+  .req { border-top:1px solid var(--line); padding:10px 0; }
+  .req:first-of-type { border-top:0; }
+  .st-new { color:#b26b00; font-weight:600; } .st-approved { color:var(--acc); font-weight:600; } .st-rejected { color:var(--bad); font-weight:600; }
+  .bday { background:linear-gradient(90deg,#ffe9f0,#fff6d6,#e3f6ea); border:1px solid #f3c6d4; border-radius:12px; padding:12px 16px; margin-bottom:14px; font-size:18px; text-align:center; }
+  #shield { cursor:pointer; user-select:none; -webkit-user-select:none; }
+  .confetti { position:fixed; top:-20px; width:8px; height:14px; z-index:50; pointer-events:none; animation:szfall linear forwards; }
+  @keyframes szfall { to { transform:translateY(110vh) rotate(720deg); } }
+  #credits { position:fixed; inset:0; background:rgba(5,10,20,.92); color:#e8f0ff; display:none; align-items:center; justify-content:center; z-index:60; text-align:center; padding:20px; }
+  #credits.show { display:flex; }
+  .owl { font-size:90px; position:relative; display:inline-block; animation:szhoot 2.4s ease-in-out infinite; }
+  .owl:after { content:''; position:absolute; left:30%; top:38%; width:40%; height:12%; border-radius:50%; box-shadow:0 0 22px 8px rgba(255,220,90,.55); }
+  @keyframes szhoot { 0%,100% { transform:rotate(-6deg); } 50% { transform:rotate(6deg); } }
+  body.night { --bg:#0e1420; --card:#172033; --ink:#e6ecf7; --muted:#9aa6bd; --line:#26324a; --acc:#6c8cff; --acc2:#1f2b48; }
+  body.night header { background:#121a2b; }
+  body.night input, body.night select, body.night button { background:#1c2740; color:var(--ink); border-color:var(--line); }
+  body.night button.primary { background:var(--acc); color:#fff; }
   .pill { font-size:12px; background:var(--acc2); color:var(--acc); border-radius:20px; padding:2px 8px; white-space:nowrap; }
   .dev { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 0; border-top:1px solid var(--line); }
   .dev:first-of-type { border-top:0; }
@@ -75,7 +98,7 @@
 </head>
 <body>
 <header>
-  <h1 id="homeBtn">Strażnik</h1>
+  <h1><span id="shield" title="Strażnik">🛡</span> <span id="homeBtn">Strażnik</span></h1>
   <span id="status"></span>
   <button id="refreshBtn" class="hidden">Odśwież</button>
   <button id="accountBtn" class="hidden">Konto</button>
@@ -83,6 +106,9 @@
 <main id="main"></main>
 <div id="savebar"><span>Masz niezapisane zmiany.</span><span><button id="discardBtn">Cofnij</button> <button class="primary" id="saveBtn">Zapisz</button></span></div>
 <div id="toast"></div>
+<div id="credits"><div><div class="owl">🦉</div><h2 style="font-size:24px;margin:12px 0 6px">Nocny Strażnik</h2>
+<p>Sowa czuwa, kiedy wszyscy śpią.</p><p style="opacity:.85">Strażnik stworzyli<br><b>juliankaluga27-ux</b> i <b>Claude</b></p>
+<p class="muted" style="color:#9aa6bd">Stuknij, żeby zamknąć. Ponowne 7 stuknięć w tarczę wyłącza nocny motyw.</p></div></div>
 
 <script>
 (function () {
@@ -154,13 +180,98 @@
   function markDirty() { S.dirty = true; $('savebar').classList.add('show'); }
   function confirmLeave() { return !S.dirty || confirm('Odrzucić niezapisane zmiany?'); }
 
+  // ---------- osoby, odznaki, urodziny ----------
+  function people(cfg, rank) {
+    var p = (cfg || S.cfg).people || {}, out = [];
+    Object.keys(p).forEach(function (id) { if (!rank || int(p[id].rank, 1) === rank) out.push({ id: id, p: p[id] }); });
+    return out.sort(function (a, b) { return String(a.p.name || '').localeCompare(String(b.p.name || ''), 'pl'); });
+  }
+  function personRule(cfg, pid, rank) {
+    var r = {}, lv = ((cfg.levels || {})[rank]) || {}, p = (cfg.people || {})[pid] || {};
+    Object.keys(lv).forEach(function (k) { r[k] = lv[k]; });
+    ['limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'from', 'to', 'maxExtend'].forEach(function (k) {
+      if (p[k] != null && p[k] !== '') r[k] = p[k];
+    });
+    return r;
+  }
+  function isBirthday(p) { var b = p && p.birthday ? String(p.birthday) : ''; return b.length >= 5 && b.slice(-5) === today().slice(5); }
+  function personLimitToday(cfg, pid, rank) {
+    var lim = limitToday(personRule(cfg, pid, rank));
+    if (rank === 1 && lim > 0 && isBirthday((cfg.people || {})[pid])) lim += int(cfg.birthdayMinutes, 30);
+    return lim;
+  }
+  // Odznaki (tak samo jak na iPadzie): ⭐ tydzień ze Strażnikiem, 🏅 7 dni w limicie, 🌱 7 dni bez dodatkowego czasu.
+  var BADGES = { '⭐': 'Pierwszy tydzień ze Strażnikiem', '🏅': 'Mistrz samodyscypliny – 7 dni w limicie', '🌱': 'Bez dogrywek – 7 dni bez dodawania czasu' };
+  function badgesFor(history, pid) {
+    var days = Object.keys(history || {}).sort().reverse(), mine = [];
+    days.forEach(function (d) { if (history[d] && history[d][pid]) mine.push(history[d][pid]); });
+    if (mine.length < 7) return [];
+    var under = true, noExtra = true;
+    for (var i = 0; i < 7; i++) {
+      var e = mine[i], lim = int(e.limit, 0);
+      if (lim <= 0 || +e.used >= lim * 60) under = false;
+      if (int(e.extra, 0) > 0) noExtra = false;
+    }
+    var b = ['⭐']; if (under) b.push('🏅'); if (noExtra) b.push('🌱');
+    return b;
+  }
+  function badgesHtml(history, pid) {
+    var b = badgesFor(history, pid);
+    if (!b.length) return '<span class="muted">Odznaki pojawią się po tygodniu korzystania ze Strażnika.</span>';
+    return '<span class="badges">' + b.map(function (x) { return '<span title="' + esc(BADGES[x]) + '">' + x + '</span>'; }).join(' ') + '</span> <span class="muted">' + b.map(function (x) { return BADGES[x]; }).join(' · ') + '</span>';
+  }
+  function confetti() {
+    var colors = ['#f2545b', '#4cbf73', '#3f8cf2', '#ffcc33', '#b06cf2'];
+    for (var i = 0; i < 70; i++) {
+      var c = document.createElement('div');
+      c.className = 'confetti';
+      c.style.left = Math.random() * 100 + 'vw';
+      c.style.background = colors[i % colors.length];
+      c.style.animationDuration = (2.2 + Math.random() * 2) + 's';
+      c.style.animationDelay = Math.random() * 0.8 + 's';
+      document.body.appendChild(c);
+      setTimeout(function (el) { return function () { if (el.parentNode) el.parentNode.removeChild(el); }; }(c), 5000);
+    }
+  }
+  var bdayShown = {};
+  function birthdayBanner(cfg) {
+    var kids = people(cfg, 1).filter(function (x) { return isBirthday(x.p); });
+    if (!kids.length) return '';
+    var key = today() + kids.map(function (k) { return k.id; }).join();
+    if (!bdayShown[key]) { bdayShown[key] = 1; setTimeout(confetti, 200); }
+    return '<div class="bday">🎂 Dziś urodziny: <b>' + kids.map(function (k) { return esc(k.p.name); }).join(', ') + '</b>! ' +
+      (int(cfg.birthdayMinutes, 30) ? '+' + int(cfg.birthdayMinutes, 30) + ' min w prezencie 🎁' : '') + '</div>';
+  }
+
+  // Easter egg: 7 stuknięć w tarczę w ciągu 3 s → motyw „Nocny Strażnik” i napisy twórców.
+  (function () {
+    var taps = [];
+    function setNight(on) { document.body.classList.toggle('night', on); try { localStorage.setItem('szNight', on ? '1' : ''); } catch (e) {} }
+    try { if (localStorage.getItem('szNight')) document.body.classList.add('night'); } catch (e) {}
+    $('shield').onclick = function () {
+      var now = Date.now();
+      taps = taps.filter(function (t) { return now - t < 3000; }); taps.push(now);
+      if (taps.length >= 7) {
+        taps = [];
+        var on = !document.body.classList.contains('night');
+        setNight(on);
+        if (on) $('credits').classList.add('show'); else toast('Nocny Strażnik śpi. Dzień dobry! ☀️');
+      }
+    };
+    $('credits').onclick = function () { $('credits').classList.remove('show'); };
+  })();
+
   // ================= konto =================
   function start() {
     if (NATIVE) { nativeLock(); return; }
     call({ action: 'me' }).then(function (r) {
       if (!r.ok) { main.innerHTML = '<div class="card err">' + esc(r.error) + '</div>'; return; }
       S.me = r;
-      if (!r.user) { showAuth(r.registration ? 'login' : 'login', r.registration); return; }
+      if (!r.user) {
+        // Może to opiekun z aktywną sesją?
+        call({ action: 'gget' }).then(function (g) { if (g.ok) showGuardian(g); else showAuth('login', r.registration); });
+        return;
+      }
       if (S.device && r.devices.some(function (d) { return d.code === S.device; })) openDevice(S.device);
       else if (r.devices.length === 1) openDevice(r.devices[0].code);
       else showDevices();
@@ -172,9 +283,9 @@
   function nativeLock(msg) {
     S.screen = 'auth'; headerFor(null);
     call({ action: 'auth', pin: '' }).then(function (r0) {
-      if (r0.ok) { openDevice('LOCAL'); return; }
+      if (r0.ok) { if (r0.role === 'guardian') guardianRefresh(); else openDevice('LOCAL'); return; }
       var setup = !!r0.setup;
-      main.innerHTML = '<div class="card pinpad"><h2>Strażnik</h2><p class="muted">' + (setup ? 'Pierwsze uruchomienie: ustaw kod admina (4–8 cyfr).' : 'Wpisz kod admina.') + '</p>' +
+      main.innerHTML = '<div class="card pinpad"><h2>Strażnik</h2><p class="muted">' + (setup ? 'Pierwsze uruchomienie: ustaw kod admina (4–8 cyfr).' : 'Wpisz kod admina albo swój kod opiekuna.') + '</p>' +
         '<input id="apin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">' +
         (setup ? '<p class="muted">Powtórz kod</p><input id="apin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">' : '') +
         '<p class="err" id="aErr">' + esc(msg || '') + '</p><button class="primary" id="aBtn">' + (setup ? 'Ustaw kod' : 'Otwórz') + '</button></div>';
@@ -183,7 +294,7 @@
         call({ action: 'auth', pin: $('apin').value }).then(function (r) {
           if (!r.ok) { $('aErr').textContent = r.error; $('apin').value = ''; if ($('apin2')) $('apin2').value = ''; return; }
           if (setup) toast('Kod admina ustawiony. Ustawienia i Cydia wymagają teraz kodu admina.');
-          openDevice('LOCAL');
+          if (r.role === 'guardian') guardianRefresh(); else openDevice('LOCAL');
         });
       }
       $('aBtn').onclick = go;
@@ -200,8 +311,10 @@
 
   function showAuth(mode, canRegister) {
     S.screen = 'auth'; headerFor(null);
+    if (mode === 'guardian') { showGuardianLogin(canRegister); return; }
     var reg = mode === 'register';
-    main.innerHTML = '<div class="card"><h2>' + (reg ? 'Załóż konto' : 'Zaloguj się') + '</h2>' +
+    main.innerHTML = '<div class="tabs2"><button class="primary">Admin</button><button id="toG">Opiekun</button></div>' +
+      '<div class="card"><h2>' + (reg ? 'Załóż konto' : 'Zaloguj się') + '</h2>' +
       '<label class="row"><span>E-mail</span><input id="email" type="email" autocomplete="username"></label>' +
       '<label class="row"><span>Hasło' + (reg ? ' (min. 8 znaków)' : '') + '</span><input id="pass" type="password" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></label>' +
       (reg ? '<label class="row"><span>Powtórz hasło</span><input id="pass2" type="password" autocomplete="new-password"></label>' : '') +
@@ -221,6 +334,24 @@
     $('authBtn').onclick = go;
     $('pass').addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.keyCode === 13) && !reg) go(); });
     if ($('switchBtn')) $('switchBtn').onclick = function () { showAuth(reg ? 'login' : 'register', canRegister); };
+    $('toG').onclick = function () { showAuth('guardian', canRegister); };
+  }
+
+  function showGuardianLogin(canRegister) {
+    main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button class="primary">Opiekun</button></div>' +
+      '<div class="card"><h2>Logowanie opiekuna</h2><p class="muted">Kod urządzenia dostaniesz od admina (na iPadzie: Strażnik → Ten iPad). Do tego Twój własny kod opiekuna.</p>' +
+      '<label class="row"><span>Kod urządzenia</span><input id="gcode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
+      '<label class="row"><span>Twój kod opiekuna</span><input id="gpin" type="password" inputmode="numeric" maxlength="8"></label>' +
+      '<p class="err" id="gErr"></p><button class="primary" id="gBtn">Zaloguj</button></div>';
+    $('toA').onclick = function () { showAuth('login', canRegister); };
+    function go() {
+      call({ action: 'glogin', device: $('gcode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin: $('gpin').value }).then(function (r) {
+        if (!r.ok) { $('gErr').textContent = r.error; return; }
+        guardianRefresh();
+      });
+    }
+    $('gBtn').onclick = go;
+    $('gpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
   }
 
   function showAccount() {
@@ -324,6 +455,110 @@
     });
   }
 
+  // ================= panel opiekuna =================
+  var KINDS = { level: 'zmiana kodu aplikacji', time: 'dodatkowy czas', other: 'inna sprawa' };
+  var STATUS = { 'new': 'czeka', approved: 'zaakceptowana', rejected: 'odrzucona' };
+  function guardianRefresh() { return call({ action: 'gget' }).then(function (g) { if (g.ok) showGuardian(g); else if (NATIVE) nativeLock(g.error); else showAuth('guardian'); }); }
+
+  function timePair(idp, from, to, disabled) {
+    return '<div class="timepair"><label>Od<input type="time" class="bigtime" id="' + idp + 'f" value="' + esc(from || '') + '"' + (disabled ? ' disabled' : '') + '></label>' +
+      '<label>Do<input type="time" class="bigtime" id="' + idp + 't" value="' + esc(to || '') + '"' + (disabled ? ' disabled' : '') + '></label></div>';
+  }
+
+  function showGuardian(g) {
+    g = norm(g);
+    S.screen = 'guardian'; S.g = g; headerFor(null);
+    $('refreshBtn').classList.remove('hidden');
+    $('status').textContent = 'Opiekun: ' + (g.me.name || '');
+    var cfg = g.config, perms = g.perms, u = g.usage || {};
+    if (u.day && u.day !== today()) u = {};
+    var cb = (cfg.bonus && cfg.bonus.day === today()) ? cfg.bonus : {};
+    var h = birthdayBanner(cfg);
+    h += '<div class="card"><h2>Cześć, ' + esc(g.me.name) + '!</h2><p class="muted">' +
+      (perms.canExtend ? 'Możesz dziś dodać jeszcze <b>' + fmt(perms.quotaLeft) + '</b> (z ' + fmt(perms.maxExtend) + ').' : 'Admin nie pozwolił Ci dodawać czasu.') +
+      (perms.canSetHours ? ' Możesz ustawiać godziny dzieci.' : '') + '</p></div>';
+    h += '<div class="card"><h2>Dzieci</h2>';
+    var kids = people(cfg, 1);
+    if (!kids.length) h += '<p class="muted">Admin nie dodał jeszcze dzieci.</p>';
+    kids.forEach(function (k) {
+      var lim = personLimitToday(cfg, k.id, 1), bonus = int(((u.levelBonus || {})[k.id]), 0) + int(((cb.people || {})[k.id]), 0);
+      var used = Math.floor(int((u.people || {})[k.id], 0) / 60), total = Math.max(0, lim) + bonus, has = lim !== 0 || bonus > 0;
+      var pr = personRule(cfg, k.id, 1);
+      h += '<div class="person"><b style="font-size:18px">' + esc(k.p.name) + (isBirthday(k.p) ? ' 🎂' : '') + '</b><div>' + badgesHtml(g.history, k.id) + '</div>' +
+        '<div class="muted">Dziś: ' + fmt(used) + (has ? ' z ' + fmt(total) : ' · bez limitu') + '</div>' +
+        (has ? '<div class="bar"><i class="' + (used >= total ? 'over' : '') + '" style="width:' + (total ? Math.min(100, used / total * 100) : 0) + '%"></i></div>' : '') +
+        (perms.canExtend ? '<div class="plus" style="margin-top:8px">' + [5, 15, 30, 60].map(function (m) {
+          return '<button data-kid="' + esc(k.id) + '" data-m="' + m + '"' + (m > perms.quotaLeft ? ' disabled' : '') + '>+' + m + '</button>'; }).join(' ') + '</div>' : '') +
+        '<h3>Dozwolone godziny</h3>' + timePair('h_' + k.id, pr.from, pr.to, !perms.canSetHours) +
+        (perms.canSetHours ? '<button class="primary" data-hours="' + esc(k.id) + '">Zapisz godziny</button> <span class="muted">Puste = cały dzień.</span>' : '') + '</div>';
+    });
+    h += '</div>';
+    // Aplikacje z kodem
+    var apps = (function () { var a = g.apps || {}; return Object.keys(a).map(function (x) { return a[x]; }); })();
+    var rules = cfg.apps || {}, def = int(cfg.defaultLevel, 0);
+    h += '<div class="card"><h2>Aplikacje</h2><p class="muted">Dodaj czas dla aplikacji albo poproś admina o zmianę.</p>';
+    apps.filter(function (a) { var l = int((rules[a.bid] || {}).level, -1); return (l < 0 ? def : l) > 0; })
+      .sort(function (a, b) { return a.name.localeCompare(b.name, 'pl'); })
+      .forEach(function (a) {
+        var l = int((rules[a.bid] || {}).level, -1); if (l < 0) l = def;
+        var lim = limitToday(rules[a.bid]);
+        h += '<div class="usage"><div style="flex:1;min-width:160px"><b>' + esc(a.name) + '</b><div class="muted">' + ['bez kodu', 'kod dziecka', 'kod opiekuna', 'kod admina'][l] +
+          (lim > 0 ? ' · limit ' + fmt(lim) : '') + ' · dziś ' + fmt(Math.floor(int((u.apps || {})[a.bid], 0) / 60)) + '</div></div><div class="plus">' +
+          (perms.canExtend ? '<button data-app="' + esc(a.bid) + '" data-m="15"' + (15 > perms.quotaLeft ? ' disabled' : '') + '>+15</button> ' : '') +
+          (perms.canRequest ? '<button data-ask="' + esc(a.bid) + '">Poproś…</button>' : '') + '</div></div>';
+      });
+    h += '</div>';
+    // Prośby
+    if (perms.canRequest) {
+      h += '<div class="card"><h2>Prośba do admina</h2><p class="muted">Admin dostanie ją mailem i zaakceptuje albo odrzuci w panelu.</p>' +
+        '<label class="row"><span>Czego dotyczy</span><select id="rk"><option value="level">Aplikacja ma wymagać innego kodu</option><option value="time">Dodatkowy czas</option><option value="other">Inna sprawa</option></select></label>' +
+        '<label class="row"><span>Aplikacja</span><select id="rb"><option value="">—</option>' + apps.sort(function (a, b) { return a.name.localeCompare(b.name, 'pl'); }).map(function (a) { return '<option value="' + esc(a.bid) + '">' + esc(a.name) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="row" id="rlRow"><span>Nowy wymagany kod</span><select id="rl"><option value="0">bez kodu</option><option value="1">kod dziecka</option><option value="2">kod opiekuna</option><option value="3">kod admina</option></select></label>' +
+        '<label class="row hidden" id="rmRow"><span>Ile minut</span><input id="rm" class="short" type="number" min="1" max="600" value="30"></label>' +
+        '<label class="row"><span>Wiadomość (opcjonalnie)</span><input id="rn" type="text" maxlength="300"></label>' +
+        '<button class="primary" id="rSend">Wyślij prośbę</button></div>';
+    }
+    var reqs = g.requests || {}, ids = Object.keys(reqs).sort(function (a, b) { return int(reqs[b].at, 0) - int(reqs[a].at, 0); });
+    if (ids.length) {
+      h += '<div class="card"><h2>Moje prośby</h2>' + ids.map(function (id) {
+        var r = reqs[id];
+        return '<div class="req"><span class="st-' + esc(r.status) + '">' + esc(STATUS[r.status] || r.status) + '</span> · ' + esc(KINDS[r.kind] || r.kind) +
+          (r.bid ? ' · ' + esc(appName2(apps, r.bid)) : '') + '<div class="muted">' + new Date(int(r.at, 0) * 1000).toLocaleString('pl-PL') + (r.note ? ' · „' + esc(r.note) + '”' : '') + '</div></div>';
+      }).join('') + '</div>';
+    }
+    h += '<div class="card"><button id="gOut">' + (NATIVE ? 'Zablokuj' : 'Wyloguj') + '</button></div>';
+    main.innerHTML = h;
+
+    function act(body, okMsg) {
+      call(body).then(function (r) { toast(r.ok ? (r.msg || okMsg) : r.error); if (r.ok) guardianRefresh(); });
+    }
+    Array.prototype.forEach.call(main.querySelectorAll('[data-kid]'), function (b) {
+      b.onclick = function () { act({ action: 'gaddtime', target: 'person', pid: b.getAttribute('data-kid'), minutes: int(b.getAttribute('data-m'), 0) }); };
+    });
+    Array.prototype.forEach.call(main.querySelectorAll('[data-app]'), function (b) {
+      b.onclick = function () { act({ action: 'gaddtime', target: 'app', bid: b.getAttribute('data-app'), minutes: int(b.getAttribute('data-m'), 0) }); };
+    });
+    Array.prototype.forEach.call(main.querySelectorAll('[data-hours]'), function (b) {
+      b.onclick = function () { var id = b.getAttribute('data-hours'); act({ action: 'gsethours', pid: id, from: $('h_' + id + 'f').value, to: $('h_' + id + 't').value }); };
+    });
+    Array.prototype.forEach.call(main.querySelectorAll('[data-ask]'), function (b) {
+      b.onclick = function () { $('rb').value = b.getAttribute('data-ask'); $('rk').value = 'level'; $('rk').onchange(); $('rb').scrollIntoView(); };
+    });
+    if ($('rk')) {
+      $('rk').onchange = function () { $('rlRow').classList.toggle('hidden', this.value !== 'level'); $('rmRow').classList.toggle('hidden', this.value !== 'time'); };
+      $('rSend').onclick = function () {
+        var k = $('rk').value;
+        if (k === 'level' && !$('rb').value) { toast('Wybierz aplikację.'); return; }
+        act({ action: 'grequest', kind: k, bid: $('rb').value, level: int($('rl').value, 0), minutes: int($('rm').value, 15), note: $('rn').value });
+      };
+    }
+    $('gOut').onclick = function () {
+      if (NATIVE) call({ action: 'lock' }).then(function () { nativeLock(); });
+      else call({ action: 'glogout' }).then(start);
+    };
+  }
+  function appName2(apps, bid) { var f = apps.filter(function (a) { return a.bid === bid; })[0]; return f ? f.name : bid; }
+
   // ================= jeden iPad =================
   function openDevice(code) { S.device = code; S.screen = 'device'; S.open = null; refresh(); }
 
@@ -368,21 +603,23 @@
   }
   $('saveBtn').onclick = save;
   $('discardBtn').onclick = refresh;
-  $('refreshBtn').onclick = function () { if (confirmLeave()) refresh(); };
+  $('refreshBtn').onclick = function () { if (S.screen === 'guardian') guardianRefresh(); else if (confirmLeave()) refresh(); };
   $('accountBtn').onclick = showAccount;
   $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
-  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['apps', 'Aplikacje'], ['levels', 'Poziomy'], ['general', 'Ogólne'], ['pins', 'Kody']];
+  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody']];
   if (NATIVE) TABS.push(['ipad', 'Ten iPad']);
   function render() {
     main.innerHTML = '<nav id="tabs"></nav><div id="view"></div>';
-    $('tabs').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') +
+    var newReq = 0, rq = S.cfg.requests || {};
+    Object.keys(rq).forEach(function (k) { if (rq[k].status === 'new') newReq++; });
+    $('tabs').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + (t[0] === 'requests' && newReq ? '<span class="count">' + newReq + '</span>' : '') + '</button>'; }).join('') +
       (NATIVE ? '<button id="backBtn">Zablokuj</button>' : '<button id="backBtn">Moje iPady</button>');
     Array.prototype.forEach.call($('tabs').querySelectorAll('[data-tab]'), function (b) {
       b.onclick = function () { S.tab = b.getAttribute('data-tab'); render(); };
     });
     $('backBtn').onclick = NATIVE ? function () { if (confirmLeave()) call({ action: 'lock' }).then(function () { S.dirty = false; nativeLock(); }); } : showDevices;
-    ({ quick: viewQuick, today: viewToday, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad })[S.tab]($('view'));
+    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad })[S.tab]($('view'));
   }
 
   function bind(root) {
@@ -431,7 +668,7 @@
   // ---------- Szybko ----------
   function viewQuick(v) {
     var u = usage();
-    var h = '<div class="card"><h2>Nazwy poziomów</h2><div class="names">' +
+    var h = birthdayBanner(S.cfg) + '<div class="card"><h2>Nazwy poziomów</h2><div class="names">' +
       '<label>Poziom 1<input type="text" id="qn1" maxlength="30" value="' + esc(levelName(1)) + '"></label>' +
       '<label>Poziom 2<input type="text" id="qn2" maxlength="30" value="' + esc(levelName(2)) + '"></label>' +
       '<label>Poziom 3<input type="text" value="Admin" disabled></label></div>' +
@@ -523,9 +760,14 @@
 
   function viewToday(v) {
     var u = usage();
-    var h = '<div class="card"><h2>Poziomy</h2>';
-    [1, 2].forEach(function (l) { h += usageRow(levelName(l), (u.levels || {})[l], limitToday((S.cfg.levels || {})[l]), bonusFor('levels', String(l)), 'levels', String(l)); });
-    h += '<p class="muted">Przyciski dodają minuty na dziś. iPad pobierze zmianę w ciągu minuty.</p></div><div class="card"><h2>Aplikacje dziś</h2>';
+    var cb = (S.cfg.bonus && S.cfg.bonus.day === today()) ? S.cfg.bonus : {};
+    var h = birthdayBanner(S.cfg) + '<div class="card"><h2>Osoby</h2>';
+    people(S.cfg).forEach(function (x) {
+      var rank = int(x.p.rank, 1);
+      var bonus = int((u.levelBonus || {})[x.id], 0) + int((cb.people || {})[x.id], 0);
+      h += usageRow(x.p.name + (rank === 2 ? ' (opiekun)' : '') + (isBirthday(x.p) && rank === 1 ? ' 🎂' : ''), (u.people || {})[x.id], personLimitToday(S.cfg, x.id, rank), bonus, 'people', x.id);
+    });
+    h += '<p class="muted">Przyciski dodają minuty na dziś. iPad pobierze zmianę przy najbliższej synchronizacji (co ' + int(S.cfg.syncMinutes, 10) + ' min).</p></div><div class="card"><h2>Aplikacje dziś</h2>';
     var bids = {};
     Object.keys(u.apps || {}).forEach(function (b) { bids[b] = 1; });
     Object.keys(S.cfg.apps || {}).forEach(function (b) { if (limitToday(S.cfg.apps[b]) !== 0) bids[b] = 1; });
@@ -604,21 +846,117 @@
     bind(v);
   }
 
-  function viewLevels(v) {
-    var h = '';
-    [1, 2].forEach(function (l) {
-      var base = 'levels|' + l;
-      h += '<div class="card"><h2>' + l + ' · ' + esc(levelName(l)) + '</h2>' +
-        '<label class="row"><span>Nazwa</span><input type="text" maxlength="30" data-path="' + base + '|name" placeholder="' + (l === 1 ? 'Dziecko' : 'Opiekun') + '"></label>' +
-        '<h3>Łączny limit dzienny</h3>' + limitsHtml(base) +
-        '<h3>Dozwolone godziny</h3>' + hoursHtml(base) +
-        '<h3>Uprawnienia</h3>' +
-        '<label class="row"><span>Może dodawać czas</span><input type="checkbox" data-kind="bool" data-path="' + base + '|canExtend"></label>' +
-        '<label class="row"><span>Maks. dodanego czasu dziennie (min)</span><input class="short" type="number" min="0" data-path="' + base + '|maxExtend" placeholder="0"></label>' +
-        '<label class="row"><span>Może odblokować poza godzinami</span><input type="checkbox" data-kind="bool" data-path="' + base + '|canHours"></label>' +
-        '</div>';
+  // ---------- Osoby ----------
+  function newPid(rank) { var p = S.cfg.people || {}, n = 1, pre = rank === 2 ? 'g' : 'c'; while (p[pre + n]) n++; return pre + n; }
+  function viewPeople(v) {
+    var h = birthdayBanner(S.cfg);
+    [[1, 'Dzieci', 'Dziecko'], [2, 'Opiekunowie', 'Opiekun']].forEach(function (grp) {
+      var rank = grp[0];
+      h += '<div class="card"><h2>' + grp[1] + '</h2>';
+      var list = people(S.cfg, rank);
+      if (!list.length) h += '<p class="muted">Brak.</p>';
+      list.forEach(function (x) {
+        var base = 'people|' + x.id, pending = S.newPins.hasOwnProperty('p:' + x.id);
+        var st = pending ? (S.newPins['p:' + x.id] === '' ? 'zostanie usunięty' : 'zostanie zmieniony') : (x.p.pinSet ? 'ustawiony' : 'brak – ta osoba nie może się jeszcze zalogować');
+        h += '<div class="person"><label class="row"><span>Imię</span><input type="text" maxlength="30" data-path="' + esc(base) + '|name"></label>' +
+          '<label class="row"><span>Kod <span class="muted">(' + st + ')</span></span><input class="short" type="password" inputmode="numeric" maxlength="8" data-ppin="' + esc(x.id) + '" placeholder="nowy kod"></label>';
+        if (rank === 1) {
+          h += '<div>' + badgesHtml(S.data.history, x.id) + '</div>' +
+            '<label class="row"><span>Urodziny 🎂</span><input type="date" class="bigtime" style="min-width:170px" data-path="' + esc(base) + '|birthday"></label>' +
+            '<h3>Dozwolone godziny tego dziecka</h3><div class="timepair"><label>Od<input type="time" class="bigtime" data-path="' + esc(base) + '|from"></label>' +
+            '<label>Do<input type="time" class="bigtime" data-path="' + esc(base) + '|to"></label></div>' +
+            '<p class="muted">Puste = jak w Uprawnieniach → Dzieci.</p>' +
+            '<h3>Własny limit dzienny (min)</h3>' + limitsHtml(esc(base));
+        } else {
+          h += '<label class="row"><span>Własny limit dodawania czasu (min/dzień)</span><input class="short" type="number" min="0" data-path="' + esc(base) + '|maxExtend" placeholder="jak w Uprawnieniach"></label>';
+        }
+        h += '<p style="text-align:right"><button class="danger" data-delp="' + esc(x.id) + '">Usuń osobę</button></p></div>';
+      });
+      h += '<button data-addp="' + rank + '">+ ' + grp[2] + '</button></div>';
     });
-    v.innerHTML = h + '<p class="muted">3 · Admin ma zawsze wszystkie uprawnienia i nie ma limitów.</p>';
+    h += '<p class="muted">Każda osoba ma własny kod i osobno liczony czas. Zapisz zmiany paskiem na dole.</p>';
+    v.innerHTML = h;
+    bind(v);
+    Array.prototype.forEach.call(v.querySelectorAll('[data-ppin]'), function (el) {
+      el.onchange = function () {
+        if (!/^[0-9]{4,8}$/.test(el.value)) { toast('Kod musi mieć od 4 do 8 cyfr.'); el.value = ''; return; }
+        S.newPins['p:' + el.getAttribute('data-ppin')] = el.value; markDirty();
+      };
+    });
+    Array.prototype.forEach.call(v.querySelectorAll('[data-delp]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-delp');
+        if (!confirm('Usunąć osobę „' + ((S.cfg.people[id] || {}).name || id) + '”? Jej kod przestanie działać.')) return;
+        delete S.cfg.people[id]; delete S.newPins['p:' + id]; markDirty(); viewPeople(v);
+      };
+    });
+    Array.prototype.forEach.call(v.querySelectorAll('[data-addp]'), function (b) {
+      b.onclick = function () {
+        var rank = int(b.getAttribute('data-addp'), 1), id = newPid(rank);
+        obj(S.cfg, 'people')[id] = { rank: rank, name: rank === 2 ? 'Nowy opiekun' : 'Nowe dziecko' };
+        markDirty(); viewPeople(v); toast('Dodano. Ustaw imię i kod, potem zapisz.');
+      };
+    });
+  }
+
+  // ---------- Prośby ----------
+  function viewRequests(v) {
+    var rq = S.cfg.requests || {}, ids = Object.keys(rq).sort(function (a, b) {
+      return (rq[a].status === 'new' ? 0 : 1) - (rq[b].status === 'new' ? 0 : 1) || int(rq[b].at, 0) - int(rq[a].at, 0);
+    });
+    var LV = ['bez kodu', 'kod dziecka', 'kod opiekuna', 'kod admina'];
+    var h = '<div class="card"><h2>Prośby opiekunów</h2>';
+    if (!ids.length) h += '<p class="muted">Brak próśb. Gdy opiekun o coś poprosi, dostaniesz maila i zobaczysz prośbę tutaj.</p>';
+    ids.forEach(function (id) {
+      var r = rq[id];
+      var what = r.kind === 'level' ? '„' + appName(r.bid) + '” ma wymagać: <b>' + LV[int(r.level, 0)] + '</b>'
+        : r.kind === 'time' ? '<b>+' + int(r.minutes, 0) + ' min</b>' + (r.bid ? ' dla „' + esc(appName(r.bid)) + '”' : '') + (r.pid && S.cfg.people[r.pid] ? ' dla: ' + esc(S.cfg.people[r.pid].name) : '')
+        : 'Inna sprawa';
+      h += '<div class="req"><div><b>' + esc(r.byName || 'Opiekun') + '</b> prosi: ' + what + '</div>' +
+        (r.note ? '<div>„' + esc(r.note) + '”</div>' : '') +
+        '<div class="muted">' + new Date(int(r.at, 0) * 1000).toLocaleString('pl-PL') + ' · <span class="st-' + esc(r.status) + '">' + esc(STATUS[r.status] || r.status) + '</span></div>' +
+        (r.status === 'new' ? '<p><button class="primary" data-ok="' + esc(id) + '">' + (r.kind === 'other' ? 'Oznacz jako załatwione' : 'Akceptuj') + '</button> <button class="danger" data-no="' + esc(id) + '">Odrzuć</button></p>' : '') + '</div>';
+    });
+    v.innerHTML = h + '</div>';
+    Array.prototype.forEach.call(v.querySelectorAll('[data-ok]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-ok');
+        quick(function (cfg) {
+          var r = cfg.requests[id]; if (!r) return;
+          if (r.kind === 'level' && r.bid) obj(obj(cfg, 'apps'), r.bid).level = int(r.level, 0);
+          if (r.kind === 'time') {
+            if (r.bid) addBonusTo(cfg, 'apps', r.bid, int(r.minutes, 0));
+            else if (r.pid) addBonusTo(cfg, 'people', r.pid, int(r.minutes, 0));
+          }
+          r.status = 'approved'; r.decided = Math.floor(Date.now() / 1000);
+        }, 'Zaakceptowano i zastosowano.');
+      };
+    });
+    Array.prototype.forEach.call(v.querySelectorAll('[data-no]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-no');
+        quick(function (cfg) { var r = cfg.requests[id]; if (r) { r.status = 'rejected'; r.decided = Math.floor(Date.now() / 1000); } }, 'Odrzucono.');
+      };
+    });
+  }
+
+  function viewLevels(v) {
+    var h = '<div class="card"><h2>Dzieci – ustawienia domyślne</h2>' +
+      '<label class="row"><span>Nazwa rangi</span><input type="text" maxlength="30" data-path="levels|1|name" placeholder="Dziecko"></label>' +
+      '<h3>Łączny limit dzienny (każde dziecko osobno)</h3>' + limitsHtml('levels|1') +
+      '<h3>Dozwolone godziny</h3><div class="timepair"><label>Od<input type="time" class="bigtime" data-path="levels|1|from"></label><label>Do<input type="time" class="bigtime" data-path="levels|1|to"></label></div>' +
+      '<p class="muted">Pojedyncze dziecko może mieć własne godziny i limit w zakładce Osoby.</p></div>';
+    h += '<div class="card"><h2>Opiekunowie – uprawnienia</h2>' +
+      '<label class="row"><span>Nazwa rangi</span><input type="text" maxlength="30" data-path="levels|2|name" placeholder="Opiekun"></label>' +
+      '<label class="row"><span>Może dodawać czas</span><input type="checkbox" data-kind="bool" data-path="levels|2|canExtend"></label>' +
+      '<label class="row"><span>Maks. dodanego czasu dziennie (min)</span><input class="short" type="number" min="0" data-path="levels|2|maxExtend" placeholder="0"></label>' +
+      '<label class="row"><span>Może ustawiać godziny dzieci</span><input type="checkbox" data-kind="bool" data-path="levels|2|canSetHours"></label>' +
+      '<label class="row"><span>Może odblokować poza godzinami</span><input type="checkbox" data-kind="bool" data-path="levels|2|canHours"></label>' +
+      '<label class="row"><span>Może wysyłać prośby do admina</span><input type="checkbox" data-kind="bool" data-def="1" data-path="levels|2|canRequest"></label>' +
+      '<h3>Własny limit opiekuna (gdy sam korzysta z aplikacji)</h3>' + limitsHtml('levels|2') +
+      '<p class="muted">Opiekun loguje się swoim kodem w aplikacji Strażnik na iPadzie albo tutaj (kod urządzenia + kod opiekuna). Widzi tylko to, na co mu pozwolisz.</p></div>' +
+      '<p class="muted">3 · Admin ma zawsze wszystkie uprawnienia i nie ma limitów.</p>';
+    v.innerHTML = h;
     bind(v);
   }
 
@@ -638,12 +976,15 @@
       '<label class="row"><span>Domyślny poziom aplikacji</span><select data-kind="int" data-def="0" data-path="defaultLevel">' + levelOptions(false) + '</select></label>' +
       '<label class="row"><span>Odblokowanie ważne po wyjściu (min)</span><input class="short" type="number" min="0" data-path="grace" placeholder="1"></label>' +
       '<label class="row"><span>Zablokowanie ekranu kończy tryb admina</span><input type="checkbox" data-kind="bool" data-def="1" data-path="adminExitOnLock"></label>' +
+      '<label class="row"><span>iPad pobiera zmiany z panelu co</span><select data-kind="int" data-def="10" data-path="syncMinutes">' +
+        [1, 2, 5, 10, 15, 30, 60].map(function (m) { return '<option value="' + m + '">' + fmt(m) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="row"><span>Prezent urodzinowy dla dziecka (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="30" data-path="birthdayMinutes"></label>' +
       '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Zmiany zapisuje pasek na dole.</p></div>';
     if (!NATIVE) {
       h += '<div class="card"><h2>Ten iPad</h2>' +
         '<label class="row"><span>Nazwa iPada</span><input type="text" id="devName" maxlength="60" value="' + esc(S.data.name || '') + '"></label>' +
         '<p class="muted">Kod urządzenia: ' + esc(S.device.slice(0, 4) + '-' + S.device.slice(4)) + (S.data.version ? ' · Strażnik ' + esc(S.data.version) : '') +
-        '. iPad pobiera zmiany z panelu co 10 minut.</p>' +
+        '. iPad pobiera zmiany z panelu co ' + int(S.cfg.syncMinutes, 10) + ' min.</p>' +
         '<button class="danger" id="unpairBtn">Usuń iPada z konta</button></div>';
     }
     v.innerHTML = h;
@@ -710,8 +1051,8 @@
 
   function viewPins(v) {
     var set = S.cfg.pinsSet || {};
-    var h = '<div class="card"><h2>Kody dostępu</h2><p class="muted">Wpisz nowy kod (4–8 cyfr) i zapisz. Każdy poziom musi mieć inny kod.</p>';
-    ['1', '2', '3', 'mode'].forEach(function (l) {
+    var h = '<div class="card"><h2>Kody admina</h2><p class="muted">Wpisz nowy kod (4–8 cyfr) i zapisz. Kody dzieci i opiekunów ustawisz w zakładce Osoby. Każdy kod musi być inny.</p>';
+    ['3', 'mode'].forEach(function (l) {
       var pending = S.newPins.hasOwnProperty(l);
       var state = pending ? (S.newPins[l] === '' ? 'zostanie usunięty' : 'zostanie zmieniony') : (set[l] ? 'ustawiony' : (l === 'mode' ? 'brak – działa kod poziomu 3' : 'brak'));
       var title = l === 'mode' ? 'Tryb admina na iPadzie' : l + ' · ' + esc(levelName(l));

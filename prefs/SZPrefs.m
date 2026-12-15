@@ -281,18 +281,17 @@ static void SZNewPIN(UIViewController *vc, NSInteger level, void (^done)(NSStrin
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *a = [NSMutableArray array];
-        [a addObject:[self group:@"Kody poziomów" footer:@"Kod wyższego poziomu otwiera też aplikacje niższych poziomów. Każdy kod musi być inny. Poziom bez kodu nie może niczego odblokować."]];
-        for (NSInteger l = 1; l <= 3; l++) {
-            BOOL set = [SZCfg()[@"pins"][SZPinKey(l)] length] > 0;
-            NSString *title = [NSString stringWithFormat:@"%ld · %@ — %@", (long)l, SZLevelTitle(l), set ? @"zmień" : @"ustaw"];
-            [a addObject:[self button:title action:@selector(changePin:) props:@{@"szLevel": @(l)}]];
+        [a addObject:[self group:@"Kod admina" footer:@"Kody dzieci i opiekunów (każda osoba ma własny) ustawisz w aplikacji Strażnik w zakładce Osoby albo w panelu w sieci."]];
+        {
+            BOOL set = [SZCfg()[@"pins"][@"3"] length] > 0;
+            [a addObject:[self button:set ? @"3 · Admin — zmień" : @"3 · Admin — ustaw" action:@selector(changePin:) props:@{@"szLevel": @3}]];
         }
         BOOL modeSet = [SZCfg()[@"pins"][@"mode"] length] > 0;
         [a addObject:[self group:@"Tryb admina" footer:@"Kod trybu admina wpisany na ekranie blokady zamiast zwykłego kodu iPada (wymaga zapisania kodu iPada w aplikacji Strażnik) albo w dowolnym polu kodu włącza tryb admina: wszystko jest odblokowane, można usuwać aplikacje i wchodzić do Cydii, a czas się nie liczy. U góry ekranu widać wtedy przycisk ADMIN – stuknięcie go kończy tryb. Bez osobnego kodu działa kod poziomu 3."]];
         [a addObject:[self button:modeSet ? @"Kod trybu admina — zmień" : @"Kod trybu admina — ustaw" action:@selector(changePin:) props:@{@"szLevel": @4}]];
         [a addObject:[self group:nil footer:nil]];
-        for (NSInteger l = 1; l <= 4; l++) {
-            if (l == 3 || [SZCfg()[@"pins"][SZPinKey(l)] length] == 0) continue;
+        for (NSInteger l = 4; l <= 4; l++) {
+            if ([SZCfg()[@"pins"][SZPinKey(l)] length] == 0) continue;
             [a addObject:[self button:[NSString stringWithFormat:@"Usuń kod: %@", SZPinTitle(l)] action:@selector(removePin:) props:@{@"szLevel": @(l)}]];
         }
         _specifiers = a;

@@ -44,6 +44,27 @@ Kod wyższego poziomu otwiera też aplikacje niższych poziomów.
 - Odblokowanie zostaje ważne przez ustawioną liczbę minut po wyjściu z aplikacji. Zablokowanie ekranu zawsze je kasuje.
 - Po 5 błędnych kodach klawiatura blokuje się na minutę.
 
+## Osoby, opiekunowie i prośby (od 1.4.0)
+
+**Osoby.** Admin dodaje dowolnie wielu opiekunów i dzieci w zakładce Osoby. Każda osoba ma własny kod i osobno liczony czas. Dziecko może mieć też własne godziny, własny limit i datę urodzin. Dawne kody poziomów 1 i 2 zamieniają się same w osoby „Dziecko” i „Opiekun”.
+
+**Opiekun** loguje się swoim kodem w aplikacji Strażnik na iPadzie albo w panelu w sieci (kod urządzenia + kod opiekuna). Widzi dzieci i aplikacje i może tylko to, na co pozwoli admin w zakładce Uprawnienia:
+
+- dodawać czas, najwyżej tyle minut dziennie, ile ustawi admin,
+- ustawiać dozwolone godziny dzieci (duże pola wyboru godziny),
+- wysyłać prośby do admina, np. „YouTube ma wymagać kodu opiekuna” albo „+30 min”.
+
+**Prośby.** Admin dostaje prośbę mailem i akceptuje ją albo odrzuca w zakładce Prośby. Akceptacja od razu stosuje zmianę.
+
+**Synchronizacja.** To, co ile minut iPad pobiera zmiany z panelu (1–60), ustawisz w zakładce Ogólne.
+
+### Easter eggi
+
+- **Potrząśnij iPadem na ekranie „Czas minął”:** kłódka spada, a Strażnik daje znać, że nie śpi.
+- **Urodziny dziecka:** w dniu urodzin życzenia z konfetti na iPadzie i w panelu, do tego dodatkowe minuty w prezencie (domyślnie 30).
+- **Odznaki dziecka:** ⭐ tydzień ze Strażnikiem, 🏅 7 dni w limicie, 🌱 7 dni bez dodatkowego czasu.
+- **7 stuknięć w tarczę 🛡 w nagłówku panelu:** motyw „Nocny Strażnik” z sową i napisami twórców.
+
 ## Aplikacja Strażnik (od 1.3.0)
 
 Na ekranie głównym jest aplikacja Strażnik z tym samym interfejsem co panel w sieci. Przy pierwszym uruchomieniu ustawiasz w niej kod admina, a potem przy każdym wejściu go wpisujesz. W trybie admina aplikacja otwiera się bez kodu.

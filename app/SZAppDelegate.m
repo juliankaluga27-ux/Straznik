@@ -14,7 +14,39 @@ static NSDictionary *SZFail(NSInteger status, NSString *msg) { return @{ @"ok": 
 static NSMutableDictionary *SZReadConfig(void) {
     NSData *data = [NSData dataWithContentsOfFile:SZ_CONFIG_PATH];
     id obj = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainersAndLeaves format:NULL error:NULL] : nil;
-    return [obj isKindOfClass:[NSMutableDictionary class]] ? obj : [NSMutableDictionary dictionary];
+    NSMutableDictionary *cfg = [obj isKindOfClass:[NSMutableDictionary class]] ? obj : [NSMutableDictionary dictionary];
+    SZMigratePeople(cfg); // zapisze się przy najbliższej zmianie
+    return cfg;
+}
+
+static NSMutableDictionary *SZMut(NSMutableDictionary *parent, NSString *key) {
+    id v = parent[key];
+    NSMutableDictionary *m = [v isKindOfClass:[NSDictionary class]] ? [v mutableCopy] : [NSMutableDictionary dictionary];
+    parent[key] = m;
+    return m;
+}
+
+static NSDictionary *SZTodayUsage(void) {
+    NSDictionary *u = [NSDictionary dictionaryWithContentsOfFile:SZ_USAGE_PATH];
+    return [u[@"day"] isEqual:SZToday()] ? u : @{};
+}
+
+// Uprawnienia opiekuna ustawione przez admina i ile minut może jeszcze dziś dodać (tak samo jak na serwerze).
+static NSDictionary *SZGuardianPerms(NSDictionary *cfg, NSString *gpid) {
+    NSDictionary *lv = [cfg[@"levels"][@"2"] isKindOfClass:[NSDictionary class]] ? cfg[@"levels"][@"2"] : @{};
+    NSInteger max = MAX(0, SZInt(SZPersonRule(cfg, gpid, 2)[@"maxExtend"], 0));
+    NSDictionary *b = cfg[@"bonus"];
+    NSInteger usedCfg = ([b isKindOfClass:[NSDictionary class]] && [b[@"day"] isEqual:SZToday()]) ? SZInt(b[@"by"][gpid], 0) : 0;
+    NSInteger usedPad = SZInt(SZTodayUsage()[@"extended"][gpid], 0);
+    return @{ @"canExtend": @(SZBool(lv[@"canExtend"], NO)), @"maxExtend": @(max), @"quotaLeft": @(MAX(0, max - usedCfg - usedPad)),
+              @"canHours": @(SZBool(lv[@"canHours"], NO)), @"canSetHours": @(SZBool(lv[@"canSetHours"], NO)),
+              @"canRequest": @(SZBool(lv[@"canRequest"], YES)) };
+}
+
+static BOOL SZValidHHMM(NSString *v) {
+    if (v.length == 0) return YES;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^([01]?\\d|2[0-3]):[0-5]\\d$" options:0 error:NULL];
+    return [re numberOfMatchesInString:v options:0 range:NSMakeRange(0, v.length)] == 1;
 }
 
 static void SZNotify(void) {
@@ -43,6 +75,7 @@ static BOOL SZAdminModeActive(void) {
 @interface SZWebController : UIViewController <WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate>
 @property (nonatomic, strong) WKWebView *web;
 @property (nonatomic) BOOL authed;
+@property (nonatomic, copy) NSString *gpid; // zalogowany opiekun (nil = admin)
 @property (nonatomic) NSInteger fails;
 @property (nonatomic) CFAbsoluteTime lockUntil;
 - (void)lock;
@@ -121,8 +154,14 @@ static BOOL SZAdminModeActive(void) {
 - (NSDictionary *)handle:(NSDictionary *)b {
     NSString *action = [b[@"action"] isKindOfClass:[NSString class]] ? b[@"action"] : @"";
     if ([action isEqualToString:@"auth"]) return [self auth:b];
-    if ([action isEqualToString:@"lock"]) { self.authed = NO; return @{ @"ok": @YES }; }
-    if (!self.authed) return SZFail(401, @"Wpisz kod admina.");
+    if ([action isEqualToString:@"lock"]) { self.authed = NO; self.gpid = nil; return @{ @"ok": @YES }; }
+    if (!self.authed) return SZFail(401, @"Wpisz swój kod.");
+    if (self.gpid) {
+        // Opiekun: tylko jego akcje, sprawdzane tutaj, nie w stronie.
+        if ([action isEqualToString:@"gget"]) return [self guardianGet];
+        if ([@[@"gaddtime", @"gsethours", @"grequest"] containsObject:action]) return [self guardianApply:action body:b];
+        return SZFail(403, @"Tego może dokonać tylko admin.");
+    }
     if ([action isEqualToString:@"get"]) return [self get];
     if ([action isEqualToString:@"save"]) return [self save:b];
     if ([action isEqualToString:@"remote_set"]) return [self remoteSet:b];
@@ -162,7 +201,7 @@ static BOOL SZAdminModeActive(void) {
         self.authed = YES;
         return @{ @"ok": @YES };
     }
-    if (SZAdminModeActive()) { self.authed = YES; return @{ @"ok": @YES }; }
+    if (SZAdminModeActive()) { self.authed = YES; self.gpid = nil; return @{ @"ok": @YES, @"role": @"admin" }; }
     if (pin.length == 0) return SZFail(401, @"");
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now < self.lockUntil) return SZFail(429, [NSString stringWithFormat:@"Za dużo prób. Spróbuj za %d s.", (int)(self.lockUntil - now) + 1]);
@@ -171,10 +210,18 @@ static BOOL SZAdminModeActive(void) {
     if ([h isEqualToString:admin] || ([mode isKindOfClass:[NSString class]] && [h isEqualToString:mode])) {
         self.fails = 0;
         self.authed = YES;
-        return @{ @"ok": @YES };
+        self.gpid = nil;
+        return @{ @"ok": @YES, @"role": @"admin" };
+    }
+    NSDictionary *who = SZPersonForPIN(cfg, pin);
+    if (SZInt(who[@"rank"], 0) == 2) {
+        self.fails = 0;
+        self.authed = YES;
+        self.gpid = who[@"id"];
+        return @{ @"ok": @YES, @"role": @"guardian" };
     }
     if (++self.fails >= 5) { self.fails = 0; self.lockUntil = now + 60; }
-    return SZFail(403, @"Błędny kod admina.");
+    return SZFail(403, @"Błędny kod.");
 }
 
 - (NSDictionary *)get {
@@ -182,8 +229,16 @@ static BOOL SZAdminModeActive(void) {
     NSDictionary *pins = [cfg[@"pins"] isKindOfClass:[NSDictionary class]] ? cfg[@"pins"] : @{};
     NSMutableDictionary *pub = [cfg mutableCopy];
     [pub removeObjectForKey:@"pins"];
-    pub[@"pinsSet"] = @{ @"1": @([pins[@"1"] length] > 0), @"2": @([pins[@"2"] length] > 0),
-                         @"3": @([pins[@"3"] length] > 0), @"mode": @([pins[@"mode"] length] > 0) };
+    pub[@"pinsSet"] = @{ @"3": @([pins[@"3"] length] > 0), @"mode": @([pins[@"mode"] length] > 0) };
+    NSMutableDictionary *people = [NSMutableDictionary dictionary];
+    for (NSString *pid in cfg[@"people"]) {
+        NSMutableDictionary *p = [cfg[@"people"][pid] mutableCopy];
+        if (![p isKindOfClass:[NSMutableDictionary class]]) continue;
+        p[@"pinSet"] = @([p[@"pin"] length] > 0);
+        [p removeObjectForKey:@"pin"];
+        people[pid] = p;
+    }
+    pub[@"people"] = people;
 
     NSDictionary *usage = [NSDictionary dictionaryWithContentsOfFile:SZ_USAGE_PATH];
     if (![usage[@"day"] isEqual:SZToday()]) usage = @{};
@@ -210,7 +265,8 @@ static BOOL SZAdminModeActive(void) {
     return @{ @"ok": @YES, @"rev": @(SZInt(cfg[@"rev"], 0)), @"name": @"Ten iPad",
               @"config": SZNormalize(pub), @"usage": SZNormalize(usage), @"apps": apps,
               @"seen": @((long)now), @"now": @((long)now), @"version": SZ_VERSION,
-              @"adminMode": @(SZAdminModeActive()), @"remote": rm,
+              @"adminMode": @(SZAdminModeActive()), @"remote": rm, @"role": @"admin",
+              @"history": [NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH] ?: @{},
               @"devicePass": @{ @"set": @(dset), @"valid": @(dvalid) } };
 }
 
@@ -222,24 +278,127 @@ static BOOL SZAdminModeActive(void) {
     if (![cfg isKindOfClass:[NSMutableDictionary class]]) return SZFail(400, @"Brak ustawień.");
     [cfg removeObjectForKey:@"pinsSet"];
     NSMutableDictionary *pins = [cur[@"pins"] isKindOfClass:[NSDictionary class]] ? [cur[@"pins"] mutableCopy] : [NSMutableDictionary dictionary];
+    [pins removeObjectForKey:@"1"]; [pins removeObjectForKey:@"2"];
+    // Osoby: kody zostają ze starych ustawień, chyba że newPins zmienia "p:<id>".
+    NSMutableDictionary *people = [NSMutableDictionary dictionary];
+    NSDictionary *inPeople = [cfg[@"people"] isKindOfClass:[NSDictionary class]] ? cfg[@"people"] : @{};
+    for (NSString *pid in inPeople) {
+        NSMutableDictionary *p = [inPeople[pid] isKindOfClass:[NSDictionary class]] ? [inPeople[pid] mutableCopy] : nil;
+        if (!p || pid.length == 0 || pid.length > 16) continue;
+        [p removeObjectForKey:@"pinSet"]; [p removeObjectForKey:@"pin"];
+        p[@"rank"] = @(SZInt(p[@"rank"], 1) == 2 ? 2 : 1);
+        NSString *oldPin = cur[@"people"][pid][@"pin"];
+        if ([oldPin isKindOfClass:[NSString class]] && oldPin.length) p[@"pin"] = oldPin;
+        people[pid] = p;
+    }
     NSDictionary *np = [b[@"newPins"] isKindOfClass:[NSDictionary class]] ? b[@"newPins"] : @{};
     for (NSString *key in np) {
-        if (![@[@"1", @"2", @"3", @"mode"] containsObject:key]) continue;
         NSString *pin = [np[key] isKindOfClass:[NSString class]] ? np[key] : @"";
-        if (pin.length == 0) {
-            if ([key isEqualToString:@"3"]) return SZFail(400, @"Kodu admina nie można usunąć.");
-            [pins removeObjectForKey:key];
-            continue;
+        if (pin.length && !SZValidPIN(pin)) return SZFail(400, @"Kod musi mieć od 4 do 8 cyfr.");
+        if ([key isEqualToString:@"3"] || [key isEqualToString:@"mode"]) {
+            if (pin.length == 0) {
+                if ([key isEqualToString:@"3"]) return SZFail(400, @"Kodu admina nie można usunąć.");
+                [pins removeObjectForKey:key];
+            } else pins[key] = SZHashPIN(pin);
+        } else if ([key hasPrefix:@"p:"] && people[[key substringFromIndex:2]]) {
+            NSMutableDictionary *p = people[[key substringFromIndex:2]];
+            if (pin.length == 0) [p removeObjectForKey:@"pin"]; else p[@"pin"] = SZHashPIN(pin);
         }
-        if (!SZValidPIN(pin)) return SZFail(400, @"Kod musi mieć od 4 do 8 cyfr.");
-        pins[key] = SZHashPIN(pin);
     }
-    NSArray *vals = [pins allValues];
+    NSMutableArray *vals = [[pins allValues] mutableCopy];
+    for (NSString *pid in people) if ([people[pid][@"pin"] length]) [vals addObject:people[pid][@"pin"]];
     if ([NSSet setWithArray:vals].count != vals.count) return SZFail(400, @"Każdy kod musi być inny.");
     cfg[@"pins"] = pins;
+    cfg[@"people"] = people;
     cfg[@"rev"] = cur[@"rev"] ?: @0;
     if (!SZWriteConfig(cfg)) return SZFail(500, @"Nie udało się zapisać ustawień.");
     return @{ @"ok": @YES, @"rev": cfg[@"rev"] };
+}
+
+#pragma mark Opiekun
+
+- (NSDictionary *)guardianGet {
+    NSMutableDictionary *cfg = SZReadConfig();
+    NSMutableDictionary *children = [NSMutableDictionary dictionary];
+    NSArray *keep = @[@"name", @"from", @"to", @"limit", @"limit1", @"limit2", @"limit3", @"limit4", @"limit5", @"limit6", @"limit7", @"birthday"];
+    for (NSString *pid in cfg[@"people"]) {
+        NSDictionary *p = cfg[@"people"][pid];
+        if (SZInt(p[@"rank"], 1) != 1) continue;
+        NSMutableDictionary *c = [NSMutableDictionary dictionary];
+        for (NSString *k in keep) if (p[k]) c[k] = p[k];
+        children[pid] = c;
+    }
+    NSMutableDictionary *mine = [NSMutableDictionary dictionary];
+    NSDictionary *reqs = [cfg[@"requests"] isKindOfClass:[NSDictionary class]] ? cfg[@"requests"] : @{};
+    for (NSString *rid in reqs) if ([reqs[rid][@"by"] isEqual:self.gpid]) mine[rid] = reqs[rid];
+    NSDictionary *l1 = [cfg[@"levels"][@"1"] isKindOfClass:[NSDictionary class]] ? cfg[@"levels"][@"1"] : @{};
+    NSMutableDictionary *lv1 = [l1 mutableCopy]; if (!lv1[@"name"]) lv1[@"name"] = @"Dziecko";
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970;
+    return @{ @"ok": @YES, @"role": @"guardian",
+              @"me": @{ @"pid": self.gpid, @"name": SZPersonName(cfg, self.gpid) },
+              @"perms": SZGuardianPerms(cfg, self.gpid),
+              @"config": @{ @"levels": @{ @"1": lv1, @"2": @{ @"name": SZLevelName(cfg, 2) } }, @"people": children,
+                            @"apps": cfg[@"apps"] ?: @{}, @"defaultLevel": cfg[@"defaultLevel"] ?: @0, @"bonus": cfg[@"bonus"] ?: @{},
+                            @"birthdayMinutes": cfg[@"birthdayMinutes"] ?: @30 },
+              @"requests": mine, @"usage": SZNormalize(SZTodayUsage()),
+              @"apps": [NSArray arrayWithContentsOfFile:SZ_APPS_PATH] ?: @[],
+              @"history": [NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH] ?: @{},
+              @"device": @{ @"name": @"Ten iPad", @"seen": @((long)now), @"now": @((long)now) } };
+}
+
+- (NSDictionary *)guardianApply:(NSString *)action body:(NSDictionary *)b {
+    NSMutableDictionary *cfg = SZReadConfig();
+    NSDictionary *perms = SZGuardianPerms(cfg, self.gpid);
+    NSMutableDictionary *people = SZMut(cfg, @"people");
+    NSString *msg = @"Zapisano.";
+    if ([action isEqualToString:@"gaddtime"]) {
+        if (!SZBool(perms[@"canExtend"], NO)) return SZFail(403, @"Admin nie pozwolił Ci dodawać czasu.");
+        NSInteger m = SZInt(b[@"minutes"], 0);
+        if (m <= 0) return SZFail(400, @"Podaj liczbę minut.");
+        if (m > SZInt(perms[@"quotaLeft"], 0)) return SZFail(400, [NSString stringWithFormat:@"Możesz dziś dodać jeszcze %ld min.", (long)SZInt(perms[@"quotaLeft"], 0)]);
+        NSMutableDictionary *bonus = SZMut(cfg, @"bonus");
+        if (![bonus[@"day"] isEqual:SZToday()]) { [bonus removeAllObjects]; bonus[@"day"] = SZToday(); }
+        if ([b[@"target"] isEqual:@"app"]) {
+            NSString *bid = [b[@"bid"] isKindOfClass:[NSString class]] ? b[@"bid"] : @"";
+            if (!bid.length) return SZFail(400, @"Brak aplikacji.");
+            NSMutableDictionary *apps = SZMut(bonus, @"apps");
+            apps[bid] = @(SZInt(apps[bid], 0) + m);
+            msg = [NSString stringWithFormat:@"+%ld min dla aplikacji", (long)m];
+        } else {
+            NSString *pid = [b[@"pid"] isKindOfClass:[NSString class]] ? b[@"pid"] : @"";
+            if (SZInt(people[pid][@"rank"], 0) != 1) return SZFail(400, @"Nie ma takiego dziecka.");
+            NSMutableDictionary *pp = SZMut(bonus, @"people");
+            pp[pid] = @(SZInt(pp[pid], 0) + m);
+            msg = [NSString stringWithFormat:@"+%ld min dla: %@", (long)m, SZPersonName(cfg, pid)];
+        }
+        NSMutableDictionary *by = SZMut(bonus, @"by");
+        by[self.gpid] = @(SZInt(by[self.gpid], 0) + m);
+    } else if ([action isEqualToString:@"gsethours"]) {
+        if (!SZBool(perms[@"canSetHours"], NO)) return SZFail(403, @"Admin nie pozwolił Ci zmieniać godzin.");
+        NSString *pid = [b[@"pid"] isKindOfClass:[NSString class]] ? b[@"pid"] : @"";
+        if (SZInt(people[pid][@"rank"], 0) != 1) return SZFail(400, @"Nie ma takiego dziecka.");
+        NSString *from = [b[@"from"] isKindOfClass:[NSString class]] ? b[@"from"] : @"", *to = [b[@"to"] isKindOfClass:[NSString class]] ? b[@"to"] : @"";
+        if (!SZValidHHMM(from) || !SZValidHHMM(to)) return SZFail(400, @"Godzina ma format GG:MM, np. 07:30.");
+        NSMutableDictionary *child = [people[pid] mutableCopy];
+        if (from.length) child[@"from"] = from; else [child removeObjectForKey:@"from"];
+        if (to.length) child[@"to"] = to; else [child removeObjectForKey:@"to"];
+        people[pid] = child;
+        msg = [NSString stringWithFormat:@"Godziny zapisane: %@", SZPersonName(cfg, pid)];
+    } else {
+        if (!SZBool(perms[@"canRequest"], YES)) return SZFail(403, @"Admin wyłączył prośby.");
+        NSString *kind = [@[@"level", @"time", @"other"] containsObject:b[@"kind"]] ? b[@"kind"] : @"other";
+        NSMutableDictionary *r = [@{ @"by": self.gpid, @"byName": SZPersonName(cfg, self.gpid), @"kind": kind, @"status": @"new",
+                                     @"at": @((long)(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)) } mutableCopy];
+        if ([b[@"bid"] isKindOfClass:[NSString class]]) r[@"bid"] = b[@"bid"];
+        if ([b[@"note"] isKindOfClass:[NSString class]]) r[@"note"] = [b[@"note"] length] > 300 ? [b[@"note"] substringToIndex:300] : b[@"note"];
+        if ([kind isEqualToString:@"level"]) r[@"level"] = @(MAX(0, MIN(3, SZInt(b[@"level"], 0))));
+        if ([kind isEqualToString:@"time"]) { r[@"minutes"] = @(MAX(1, MIN(600, SZInt(b[@"minutes"], 15)))); if ([b[@"pid"] isKindOfClass:[NSString class]]) r[@"pid"] = b[@"pid"]; }
+        NSMutableDictionary *reqs = SZMut(cfg, @"requests");
+        reqs[[NSString stringWithFormat:@"r%08x", arc4random()]] = r;
+        msg = @"Prośba zapisana. Admin dostanie ją mailem przy najbliższej synchronizacji iPada.";
+    }
+    if (!SZWriteConfig(cfg)) return SZFail(500, @"Nie udało się zapisać.");
+    return @{ @"ok": @YES, @"msg": msg };
 }
 
 - (NSDictionary *)remoteSet:(NSDictionary *)b {

@@ -14,6 +14,12 @@ STRAŻNIK – ZDALNY PANEL (multiplicatingkid.pl/guarder)
    i włącz „Zdalny panel”. Odczytaj kod urządzenia (np. ABCD-2345).
 7. W panelu: Moje iPady → Dodaj iPada → wpisz kod urządzenia i kod admina z iPada.
 
+OPIEKUNOWIE I PROŚBY (od 1.4)
+Opiekun loguje się w panelu przyciskiem „Opiekun”: kod urządzenia + własny kod opiekuna.
+Prośby opiekunów przychodzą mailem na adres konta admina (funkcja mail() serwera).
+Gdy maile nie dochodzą, sprawdź folder spam albo ustaw 'mail_from' w config.php
+na adres w Twojej domenie, np. noreply@multiplicatingkid.pl.
+
 AKTUALIZACJE PANELU
 Plik update.php to agent aktualizacji. Sam pobiera nowe wersje panelu z GitHuba
 (repo juliankaluga27-ux/Straznik, katalog server/), najwyżej co 6 godzin.

@@ -90,6 +90,18 @@ function sz_schema(PDO $db) {
         KEY (user_id),
         CONSTRAINT fk_sz_dev_user FOREIGN KEY (user_id) REFERENCES sz_users(id) ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_gsessions (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        device_id INT UNSIGNED NOT NULL,
+        pid VARCHAR(16) NOT NULL,
+        token_hash CHAR(64) NOT NULL UNIQUE,
+        expires_at INT UNSIGNED NOT NULL,
+        KEY (device_id),
+        CONSTRAINT fk_sz_gs_dev FOREIGN KEY (device_id) REFERENCES sz_devices(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Kolumny dodane w 1.4 (starsze bazy).
+    $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'notified'")->fetch();
+    if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN notified TEXT NULL, ADD COLUMN history MEDIUMTEXT NULL");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_attempts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         kind VARCHAR(20) NOT NULL,
@@ -174,13 +186,223 @@ function sz_json_decode($s) {
 
 function sz_json_encode($v): string { return json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); }
 
+// Stare kody poziomów 1 i 2 → osoby "c1" (dziecko) i "g1" (opiekun). Tak samo jak na iPadzie.
+function sz_migrate_people(array $cfg): array {
+    if (isset($cfg['people']) && is_array($cfg['people'])) return $cfg;
+    $pins = (array)($cfg['pins'] ?? []);
+    $lv = (array)($cfg['levels'] ?? []);
+    $c1 = ['rank' => 1, 'name' => ($lv['1']['name'] ?? '') ?: 'Dziecko'];
+    $g1 = ['rank' => 2, 'name' => ($lv['2']['name'] ?? '') ?: 'Opiekun'];
+    if (!empty($pins['1'])) $c1['pin'] = $pins['1'];
+    if (!empty($pins['2'])) $g1['pin'] = $pins['2'];
+    $cfg['people'] = ['c1' => $c1, 'g1' => $g1];
+    unset($pins['1'], $pins['2']);
+    $cfg['pins'] = $pins;
+    return $cfg;
+}
+
 // Ustawienia bez skrótów kodów – tego przeglądarka nie dostaje.
 function sz_public_config($cfg): array {
-    $cfg = is_array($cfg) ? $cfg : [];
+    $cfg = sz_migrate_people(is_array($cfg) ? $cfg : []);
     $pins = (array)($cfg['pins'] ?? []);
     unset($cfg['pins']);
-    $cfg['pinsSet'] = ['1' => !empty($pins['1']), '2' => !empty($pins['2']), '3' => !empty($pins['3']), 'mode' => !empty($pins['mode'])];
+    $cfg['pinsSet'] = ['3' => !empty($pins['3']), 'mode' => !empty($pins['mode'])];
+    foreach ($cfg['people'] as $pid => $p) {
+        if (!is_array($p)) { unset($cfg['people'][$pid]); continue; }
+        $cfg['people'][$pid]['pinSet'] = !empty($p['pin']);
+        unset($cfg['people'][$pid]['pin']);
+    }
     return $cfg;
+}
+
+// Scala kody przy zapisie z panelu admina: stare skróty zostają, newPins zmienia ("3", "mode", "p:<id osoby>"; "" = usuń).
+function sz_merge_pins(array $old, array $cfg, array $newPins): array {
+    $old = sz_migrate_people($old);
+    $pins = (array)($old['pins'] ?? []);
+    unset($pins['1'], $pins['2'], $cfg['pinsSet']);
+    $people = [];
+    foreach ((array)($cfg['people'] ?? []) as $pid => $p) {
+        $pid = (string)$pid;
+        if (!preg_match('/^[a-z0-9]{1,16}$/', $pid) || !is_array($p)) continue;
+        unset($p['pinSet'], $p['pin']);
+        $p['rank'] = (int)($p['rank'] ?? 1) === 2 ? 2 : 1;
+        $p['name'] = sz_cut((string)($p['name'] ?? ''), 30) ?: ($p['rank'] === 2 ? 'Opiekun' : 'Dziecko');
+        if (!empty($old['people'][$pid]['pin'])) $p['pin'] = $old['people'][$pid]['pin'];
+        $people[$pid] = $p;
+    }
+    foreach ($newPins as $key => $pin) {
+        $key = (string)$key; $pin = (string)$pin;
+        if ($pin !== '' && !sz_valid_pin($pin)) throw new InvalidArgumentException('Kod musi mieć od 4 do 8 cyfr.');
+        if ($key === '3' || $key === 'mode') {
+            if ($pin === '') { if ($key === '3') throw new InvalidArgumentException('Kodu admina nie można usunąć.'); unset($pins[$key]); }
+            else $pins[$key] = sz_pin_hash($pin);
+        } elseif (strpos($key, 'p:') === 0 && isset($people[substr($key, 2)])) {
+            $pid = substr($key, 2);
+            if ($pin === '') unset($people[$pid]['pin']); else $people[$pid]['pin'] = sz_pin_hash($pin);
+        }
+    }
+    $all = array_values(array_filter(array_merge(array_values($pins), array_map(function ($p) { return $p['pin'] ?? ''; }, array_values($people)))));
+    if (count($all) !== count(array_unique($all))) throw new InvalidArgumentException('Każdy kod musi być inny.');
+    $cfg['pins'] = $pins;
+    $cfg['people'] = $people ?: new stdClass();
+    return $cfg;
+}
+
+// ---------------------------------------------------------------- opiekun
+
+function sz_today(): string { return date('Y-m-d'); }
+
+function sz_level_rule(array $cfg, int $rank): array { return (array)($cfg['levels'][(string)$rank] ?? []); }
+
+function sz_person_rule(array $cfg, string $pid, int $rank): array {
+    $r = sz_level_rule($cfg, $rank);
+    $p = (array)($cfg['people'][$pid] ?? []);
+    foreach (['limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'from', 'to', 'maxExtend'] as $k) {
+        if (isset($p[$k]) && $p[$k] !== '') $r[$k] = $p[$k];
+    }
+    return $r;
+}
+
+// Uprawnienia opiekuna ustawione przez admina (levels.2) i ile minut może jeszcze dziś dodać.
+function sz_guardian_perms(array $cfg, $usage, string $gpid): array {
+    $lv = sz_level_rule($cfg, 2);
+    $max = max(0, (int)(sz_person_rule($cfg, $gpid, 2)['maxExtend'] ?? 0));
+    $bonus = (array)($cfg['bonus'] ?? []);
+    $usedCfg = (($bonus['day'] ?? '') === sz_today()) ? (int)($bonus['by'][$gpid] ?? 0) : 0;
+    $usedPad = (is_array($usage) && ($usage['day'] ?? '') === sz_today()) ? (int)($usage['extended'][$gpid] ?? 0) : 0;
+    return [
+        'canExtend' => !empty($lv['canExtend']),
+        'maxExtend' => $max,
+        'quotaLeft' => max(0, $max - $usedCfg - $usedPad),
+        'canHours' => !empty($lv['canHours']),
+        'canSetHours' => !empty($lv['canSetHours']),
+        'canRequest' => !isset($lv['canRequest']) || !empty($lv['canRequest']),
+    ];
+}
+
+// Dane dla panelu opiekuna: tylko dzieci, aplikacje, dzisiejsze użycie i jego własne prośby.
+function sz_guardian_view(array $cfg, $usage, $apps, $history, string $gpid): array {
+    $cfg = sz_migrate_people($cfg);
+    $children = [];
+    foreach ((array)$cfg['people'] as $pid => $p) {
+        if ((int)($p['rank'] ?? 1) !== 1) continue;
+        $children[$pid] = array_intersect_key((array)$p, array_flip(['name', 'from', 'to', 'limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'birthday']));
+    }
+    $mine = [];
+    foreach ((array)($cfg['requests'] ?? []) as $id => $r) if (($r['by'] ?? '') === $gpid) $mine[$id] = $r;
+    $me = (array)($cfg['people'][$gpid] ?? []);
+    return [
+        'ok' => true, 'role' => 'guardian',
+        'me' => ['pid' => $gpid, 'name' => $me['name'] ?? 'Opiekun'],
+        'perms' => sz_guardian_perms($cfg, $usage, $gpid),
+        'config' => [
+            'levels' => ['1' => ['name' => $cfg['levels']['1']['name'] ?? 'Dziecko'] + sz_level_rule($cfg, 1), '2' => ['name' => $cfg['levels']['2']['name'] ?? 'Opiekun']],
+            'people' => $children ?: new stdClass(),
+            'apps' => $cfg['apps'] ?? new stdClass(),
+            'defaultLevel' => $cfg['defaultLevel'] ?? 0,
+            'bonus' => $cfg['bonus'] ?? new stdClass(),
+            'birthdayMinutes' => $cfg['birthdayMinutes'] ?? 30,
+        ],
+        'requests' => $mine ?: new stdClass(),
+        'usage' => $usage ?: new stdClass(),
+        'apps' => $apps ?: [],
+        'history' => $history ?: new stdClass(),
+    ];
+}
+
+function sz_valid_hhmm($v): bool { return $v === '' || (bool)preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', (string)$v); }
+
+// Akcje opiekuna zmieniające ustawienia. Zwraca [nowe ustawienia, komunikat] albo rzuca wyjątek z opisem.
+function sz_guardian_apply(array $cfg, $usage, string $gpid, string $action, array $req): array {
+    $cfg = sz_migrate_people($cfg);
+    $perms = sz_guardian_perms($cfg, $usage, $gpid);
+    $gname = (string)($cfg['people'][$gpid]['name'] ?? 'Opiekun');
+    if ($action === 'gaddtime') {
+        if (!$perms['canExtend']) throw new InvalidArgumentException('Admin nie pozwolił Ci dodawać czasu.');
+        $m = (int)($req['minutes'] ?? 0);
+        if ($m <= 0) throw new InvalidArgumentException('Podaj liczbę minut.');
+        if ($m > $perms['quotaLeft']) throw new InvalidArgumentException('Możesz dziś dodać jeszcze ' . $perms['quotaLeft'] . ' min.');
+        $b = (array)($cfg['bonus'] ?? []);
+        if (($b['day'] ?? '') !== sz_today()) $b = ['day' => sz_today()];
+        if (($req['target'] ?? '') === 'app') {
+            $bid = (string)($req['bid'] ?? '');
+            if ($bid === '') throw new InvalidArgumentException('Brak aplikacji.');
+            $b['apps'][$bid] = (int)($b['apps'][$bid] ?? 0) + $m;
+            $msg = '+' . $m . ' min dla aplikacji';
+        } else {
+            $pid = (string)($req['pid'] ?? '');
+            if ((int)($cfg['people'][$pid]['rank'] ?? 0) !== 1) throw new InvalidArgumentException('Nie ma takiego dziecka.');
+            $b['people'][$pid] = (int)($b['people'][$pid] ?? 0) + $m;
+            $msg = '+' . $m . ' min dla: ' . $cfg['people'][$pid]['name'];
+        }
+        $b['by'][$gpid] = (int)($b['by'][$gpid] ?? 0) + $m;
+        $cfg['bonus'] = $b;
+        return [$cfg, $msg];
+    }
+    if ($action === 'gsethours') {
+        if (!$perms['canSetHours']) throw new InvalidArgumentException('Admin nie pozwolił Ci zmieniać godzin.');
+        $pid = (string)($req['pid'] ?? '');
+        if ((int)($cfg['people'][$pid]['rank'] ?? 0) !== 1) throw new InvalidArgumentException('Nie ma takiego dziecka.');
+        $from = trim((string)($req['from'] ?? '')); $to = trim((string)($req['to'] ?? ''));
+        if (!sz_valid_hhmm($from) || !sz_valid_hhmm($to)) throw new InvalidArgumentException('Godzina ma format GG:MM, np. 07:30.');
+        foreach (['from' => $from, 'to' => $to] as $k => $v) { if ($v === '') unset($cfg['people'][$pid][$k]); else $cfg['people'][$pid][$k] = $v; }
+        return [$cfg, 'Godziny zapisane: ' . $cfg['people'][$pid]['name']];
+    }
+    if ($action === 'grequest') {
+        if (!$perms['canRequest']) throw new InvalidArgumentException('Admin wyłączył prośby.');
+        $kind = in_array($req['kind'] ?? '', ['level', 'time', 'other'], true) ? $req['kind'] : 'other';
+        $r = ['by' => $gpid, 'byName' => $gname, 'at' => time(), 'kind' => $kind, 'status' => 'new',
+              'bid' => sz_cut((string)($req['bid'] ?? ''), 120), 'note' => sz_cut((string)($req['note'] ?? ''), 300)];
+        if ($kind === 'level') $r['level'] = max(0, min(3, (int)($req['level'] ?? 0)));
+        if ($kind === 'time') { $r['minutes'] = max(1, min(600, (int)($req['minutes'] ?? 15))); $r['pid'] = (string)($req['pid'] ?? ''); }
+        $id = 'r' . bin2hex(random_bytes(4));
+        $reqs = (array)($cfg['requests'] ?? []);
+        // Stare, rozpatrzone prośby (ponad 30 dni) wylatują.
+        foreach ($reqs as $k => $x) if (($x['status'] ?? '') !== 'new' && ($x['at'] ?? 0) < time() - 2592000) unset($reqs[$k]);
+        $reqs[$id] = $r;
+        $cfg['requests'] = $reqs;
+        return [$cfg, 'Prośba wysłana do admina.'];
+    }
+    throw new InvalidArgumentException('Nieznana akcja.');
+}
+
+// ---------------------------------------------------------------- e-mail do admina o nowych prośbach
+
+function sz_mail(string $to, string $subject, string $body): bool {
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL) || !function_exists('mail')) return false;
+    $host = preg_replace('/[^a-z0-9.-]/i', '', explode(':', (string)($_SERVER['HTTP_HOST'] ?? 'localhost'))[0]) ?: 'localhost';
+    $from = (string)(sz_config()['mail_from'] ?? ('noreply@' . preg_replace('/^www\./', '', $host)));
+    $headers = "From: =?UTF-8?B?" . base64_encode('Strażnik') . "?= <" . $from . ">\r\n" .
+               "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n";
+    return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $headers);
+}
+
+// Wysyła mail o każdej nowej prośbie tylko raz (zapamiętuje wysłane w kolumnie notified).
+function sz_notify_requests(PDO $db, array $dev, array $cfg) {
+    $reqs = (array)($cfg['requests'] ?? []);
+    if (!$reqs || empty($dev['user_id'])) return;
+    $sent = sz_json_decode($dev['notified'] ?? '') ?: [];
+    $new = [];
+    foreach ($reqs as $id => $r) if (($r['status'] ?? '') === 'new' && !in_array($id, $sent, true)) $new[$id] = $r;
+    if (!$new) return;
+    $st = $db->prepare('SELECT email FROM sz_users WHERE id = ?');
+    $st->execute([$dev['user_id']]);
+    $email = (string)$st->fetchColumn();
+    $apps = [];
+    foreach ((array)sz_json_decode($dev['apps'] ?? '') as $a) if (isset($a['bid'])) $apps[$a['bid']] = $a['name'] ?? $a['bid'];
+    $levels = [0 => 'bez kodu', 1 => 'kod dziecka', 2 => 'kod opiekuna', 3 => 'kod admina'];
+    $panel = (sz_https() ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '') . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    foreach ($new as $id => $r) {
+        $app = $apps[$r['bid'] ?? ''] ?? ($r['bid'] ?? '');
+        $what = $r['kind'] === 'level' ? 'aplikacja „' . $app . '” ma wymagać: ' . ($levels[(int)($r['level'] ?? 0)] ?? '?')
+              : ($r['kind'] === 'time' ? 'dodatkowe ' . (int)($r['minutes'] ?? 0) . ' min' . ($app ? ' dla „' . $app . '”' : '') : 'inna sprawa');
+        $body = "Opiekun " . ($r['byName'] ?? '') . " (iPad: " . ($dev['name'] ?: $dev['code']) . ") prosi:\n\n" . $what .
+                (!empty($r['note']) ? "\n\nWiadomość: " . $r['note'] : '') .
+                "\n\nZaakceptuj albo odrzuć w panelu: " . $panel . " (zakładka Prośby).\n\n— Strażnik";
+        sz_mail($email, 'Strażnik: prośba od ' . ($r['byName'] ?? 'opiekuna'), $body);
+        $sent[] = $id;
+    }
+    $db->prepare('UPDATE sz_devices SET notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -200)), $dev['id']]);
 }
 
 function sz_cut(string $s, int $len): string {
