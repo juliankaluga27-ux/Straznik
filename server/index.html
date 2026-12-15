@@ -86,7 +86,19 @@
   .owl { font-size:90px; position:relative; display:inline-block; animation:szhoot 2.4s ease-in-out infinite; }
   .owl:after { content:''; position:absolute; left:30%; top:38%; width:40%; height:12%; border-radius:50%; box-shadow:0 0 22px 8px rgba(255,220,90,.55); }
   @keyframes szhoot { 0%,100% { transform:rotate(-6deg); } 50% { transform:rotate(6deg); } }
-  body.night { --bg:#0e1420; --card:#172033; --ink:#e6ecf7; --muted:#9aa6bd; --line:#26324a; --acc:#6c8cff; --acc2:#1f2b48; }
+  .fact { background:#fff8e1; border:1px solid #f1d98a; border-radius:12px; padding:12px 16px; margin-bottom:14px; display:flex; gap:10px; align-items:flex-start; }
+  .fact b { white-space:nowrap; }
+  .fact button { margin-left:auto; padding:4px 10px; }
+  body.night .fact { background:#2a2a1a; border-color:#5a5020; }
+  .snow { position:fixed; top:-12px; color:#fff; text-shadow:0 0 3px rgba(120,150,200,.8); pointer-events:none; z-index:40; animation:szsnow linear infinite; }
+  @keyframes szsnow { to { transform:translateY(105vh) translateX(30px); } }
+  .flyowl { position:fixed; top:30%; left:-120px; font-size:72px; z-index:55; pointer-events:none; animation:szfly 3.2s ease-in-out forwards; }
+  @keyframes szfly { 0% { transform:translate(0,0) rotate(-8deg); } 50% { transform:translate(60vw,-80px) rotate(8deg); } 100% { transform:translate(calc(100vw + 240px),20px) rotate(-6deg); } }
+  #game { position:fixed; inset:0; background:#0b1326; display:none; flex-direction:column; align-items:center; justify-content:center; z-index:70; color:#fff; touch-action:none; }
+  #game.show { display:flex; }
+  #game canvas { background:linear-gradient(#10204a,#1d3b6e); border-radius:14px; max-width:96vw; max-height:70vh; touch-action:none; }
+  #game .gbar { display:flex; gap:16px; align-items:center; margin:10px; font-size:18px; }
+  #game button { background:#1f2b48; color:#fff; border:1px solid #33456e; } --card:#172033; --ink:#e6ecf7; --muted:#9aa6bd; --line:#26324a; --acc:#6c8cff; --acc2:#1f2b48; }
   body.night header { background:#121a2b; }
   body.night input, body.night select, body.night button { background:#1c2740; color:var(--ink); border-color:var(--line); }
   body.night button.primary { background:var(--acc); color:#fff; }
@@ -108,7 +120,10 @@
 <div id="toast"></div>
 <div id="credits"><div><div class="owl">🦉</div><h2 style="font-size:24px;margin:12px 0 6px">Nocny Strażnik</h2>
 <p>Sowa czuwa, kiedy wszyscy śpią.</p><p style="opacity:.85">Strażnik stworzyli<br><b>juliankaluga27-ux</b> i <b>Claude</b></p>
-<p class="muted" style="color:#9aa6bd">Stuknij, żeby zamknąć. Ponowne 7 stuknięć w tarczę wyłącza nocny motyw.</p></div></div>
+<p><button id="playBtn" class="primary">🎮 Zagraj w „Sowa łapie gwiazdki”</button></p>
+<p class="muted" style="color:#9aa6bd">Stuknij poza przyciskiem, żeby zamknąć. Ponowne 7 stuknięć w tarczę wyłącza nocny motyw.</p></div></div>
+<div id="game"><div class="gbar"><span>⭐ <b id="gScore">0</b></span><span>❤️ <b id="gLives">3</b></span><span>Rekord: <b id="gBest">0</b></span><button id="gClose">✕</button></div>
+<canvas id="gCanvas" width="360" height="520"></canvas><p style="opacity:.8;margin:8px">Przesuwaj palcem (albo strzałkami): łap gwiazdki ⭐, unikaj burz ⛈</p></div>
 
 <script>
 (function () {
@@ -243,6 +258,116 @@
       (int(cfg.birthdayMinutes, 30) ? '+' + int(cfg.birthdayMinutes, 30) + ' min w prezencie 🎁' : '') + '</div>';
   }
 
+
+  // ---------- ciekawostka dnia (ta sama lista co na iPadzie: tools/facts.json) ----------
+  var FACTS = ["Sowa nie potrafi poruszać oczami, ale obraca głowę nawet o 270 stopni.", "Ośmiornica ma trzy serca i niebieską krew.", "Miód się nie psuje – archeolodzy znajdowali jadalny miód w starożytnych grobowcach w Egipcie.", "Banan jest jagodą, a truskawka nie.", "Żyrafa ma w szyi tyle samo kręgów co człowiek – siedem.", "Światło ze Słońca leci do Ziemi około 8 minut.", "Na Wenus doba trwa dłużej niż cały rok.", "Pszczoły tańczą, żeby pokazać innym pszczołom, gdzie są kwiaty.", "Koale potrafią spać nawet 20 godzin na dobę.", "Płetwal błękitny to największe zwierzę, jakie kiedykolwiek żyło na Ziemi.", "Na Marsie zachody słońca są niebieskie.", "Mrówki nie mają płuc – oddychają przez malutkie otwory w ciele.", "Kolibry potrafią latać do tyłu.", "Gwiazdy migoczą, bo ich światło przechodzi przez poruszające się powietrze.", "Rekiny pływały w oceanach, zanim na Ziemi pojawiły się pierwsze drzewa.", "Delfiny śpią z jednym okiem otwartym.", "Wydry morskie trzymają się za łapki, gdy śpią, żeby nie odpłynąć.", "Wielka Czerwona Plama na Jowiszu to burza większa niż cała Ziemia.", "Pingwiny cesarskie potrafią zanurkować na ponad 500 metrów.", "Najwyższy szczyt Polski to Rysy – mają 2499 metrów.", "Wisła jest najdłuższą rzeką w Polsce.", "Księżyc oddala się od Ziemi o około 4 centymetry rocznie.", "Motyle czują smak nogami.", "Gepard potrafi biec z prędkością około 100 km/h.", "Sokół wędrowny w locie nurkowym przekracza 300 km/h.", "Żubr to największe dzikie zwierzę lądowe w Europie.", "Saturn jest tak lekki, że w ogromnej wannie unosiłby się na wodzie.", "Dorosły człowiek ma 206 kości, a niemowlę ma ich więcej – część z czasem się zrasta.", "Kałamarnica kolosalna ma największe oczy ze wszystkich zwierząt.", "Bursztyn to skamieniała żywica drzew sprzed milionów lat – często znajduje się go nad Bałtykiem.", "Wieża Eiffla latem jest wyższa o kilkanaście centymetrów, bo metal rozszerza się w cieple.", "Pierwszy człowiek stanął na Księżycu w 1969 roku.", "Mikołaj Kopernik opisał, że to Ziemia krąży wokół Słońca, a nie odwrotnie.", "Maria Skłodowska-Curie jako pierwsza osoba na świecie zdobyła dwie Nagrody Nobla.", "Kot przesypia zwykle od 12 do 16 godzin dziennie.", "Ślimak ma tysiące malutkich ząbków.", "Ziemia obraca się wokół własnej osi w około 24 godziny – dlatego mamy dzień i noc.", "Bociany przylatują do Polski na wiosnę z Afryki – to podróż długa na tysiące kilometrów.", "Jeże są odporne na jad niektórych węży.", "Najstarsze drzewa na świecie mają ponad 4000 lat."];
+  function factOfDay() { var d = today().split('-'); return FACTS[Math.floor(Date.UTC(+d[0], +d[1] - 1, +d[2]) / 86400000) % FACTS.length]; }
+  function speak(text) {
+    if (NATIVE) { call({ action: 'speak', text: text }); return; } // w aplikacji czyta natywny głos iPada
+    try {
+      if (!window.speechSynthesis) { toast('Ta przeglądarka nie umie czytać na głos.'); return; }
+      if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
+      var u = new SpeechSynthesisUtterance(text); u.lang = 'pl-PL'; u.rate = 0.95;
+      speechSynthesis.speak(u);
+    } catch (e) { toast('Nie udało się odczytać.'); }
+  }
+  function factCard(cfg) {
+    if (cfg && cfg.facts === false) return '';
+    return '<div class="fact"><b>💡 Ciekawostka dnia</b><span>' + esc(factOfDay()) + '</span><button data-speak="1" title="Przeczytaj na głos">🔊</button></div>';
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target; if (t && t.getAttribute && t.getAttribute('data-speak')) speak('Ciekawostka dnia. ' + factOfDay());
+  });
+
+  // ---------- easter eggi: śnieg w grudniu, „sowa” z klawiatury, gra ----------
+  (function () {
+    var d = new Date(), m = d.getMonth() + 1, day = d.getDate();
+    if (m === 12 || (m === 1 && day <= 6)) {
+      for (var i = 0; i < 28; i++) {
+        var f = document.createElement('div'); f.className = 'snow'; f.textContent = '❄';
+        f.style.left = Math.random() * 100 + 'vw'; f.style.fontSize = (8 + Math.random() * 12) + 'px';
+        f.style.animationDuration = (8 + Math.random() * 10) + 's'; f.style.animationDelay = (-Math.random() * 15) + 's';
+        f.style.opacity = 0.5 + Math.random() * 0.5;
+        document.body.appendChild(f);
+      }
+    }
+  })();
+  (function () {
+    var buf = '';
+    document.addEventListener('keydown', function (e) {
+      var tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      var k = (e.key || '').toLowerCase(); if (k.length !== 1) return;
+      buf = (buf + k).slice(-4);
+      if (buf === 'sowa') {
+        var o = document.createElement('div'); o.className = 'flyowl'; o.textContent = '🦉';
+        document.body.appendChild(o); setTimeout(function () { if (o.parentNode) o.parentNode.removeChild(o); }, 3400);
+        toast('Hu-hu! 🦉');
+      }
+      if (buf.slice(-3) === 'gra') openGame();
+    });
+  })();
+
+  // Gra „Sowa łapie gwiazdki”: łap ⭐, unikaj ⛈, 3 życia, coraz szybciej.
+  var game = null;
+  function openGame() {
+    $('credits').classList.remove('show');
+    $('game').classList.add('show');
+    var c = $('gCanvas'), ctx = c.getContext('2d'), W = c.width, H = c.height;
+    var best = 0; try { best = +localStorage.getItem('szBest') || 0; } catch (e) {}
+    $('gBest').textContent = best;
+    var st = { x: W / 2, score: 0, lives: 3, items: [], t: 0, speed: 2, over: false, keys: {} };
+    function spawn() { var bad = Math.random() < Math.min(0.45, 0.18 + st.score / 120); st.items.push({ x: 20 + Math.random() * (W - 40), y: -20, bad: bad }); }
+    function move(clientX) { var r = c.getBoundingClientRect(); st.x = Math.max(24, Math.min(W - 24, (clientX - r.left) * (W / r.width))); }
+    c.onmousemove = function (e) { move(e.clientX); };
+    c.ontouchstart = c.ontouchmove = function (e) { e.preventDefault(); if (e.touches[0]) move(e.touches[0].clientX); };
+    function kd(e) { st.keys[e.keyCode] = e.type === 'keydown'; }
+    document.addEventListener('keydown', kd); document.addEventListener('keyup', kd);
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      ctx.font = '26px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#e8eefc';
+      st.items.forEach(function (it) { ctx.fillText(it.bad ? '⛈' : '⭐', it.x, it.y); });
+      ctx.font = '42px sans-serif'; ctx.fillText('🦉', st.x, H - 36);
+      if (st.over) {
+        ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#fff';
+        ctx.font = 'bold 30px sans-serif'; ctx.fillText('Koniec gry!', W / 2, H / 2 - 30);
+        ctx.font = '20px sans-serif'; ctx.fillText('Wynik: ' + st.score + ' ⭐', W / 2, H / 2 + 8);
+        ctx.fillText('Stuknij, żeby zagrać jeszcze raz', W / 2, H / 2 + 44);
+      }
+    }
+    function step() {
+      if (!$('game').classList.contains('show')) return;
+      if (!st.over) {
+        st.t++;
+        if (st.keys[37]) st.x = Math.max(24, st.x - 7); if (st.keys[39]) st.x = Math.min(W - 24, st.x + 7);
+        if (st.t % Math.max(14, 40 - Math.floor(st.score / 3)) === 0) spawn();
+        st.speed = 2 + st.score / 15;
+        st.items.forEach(function (it) { it.y += st.speed; });
+        st.items = st.items.filter(function (it) {
+          if (it.y > H - 60 && it.y < H - 12 && Math.abs(it.x - st.x) < 34) {
+            if (it.bad) st.lives--; else st.score++;
+            return false;
+          }
+          return it.y < H + 20;
+        });
+        $('gScore').textContent = st.score; $('gLives').textContent = st.lives;
+        if (st.lives <= 0) {
+          st.over = true;
+          if (st.score > best) { best = st.score; try { localStorage.setItem('szBest', best); } catch (e) {} $('gBest').textContent = best; toast('Nowy rekord! 🏆'); }
+        }
+      }
+      draw();
+      game = requestAnimationFrame(step);
+    }
+    c.onclick = function () { if (st.over) { st.score = 0; st.lives = 3; st.items = []; st.t = 0; st.over = false; } };
+    if (game) cancelAnimationFrame(game);
+    step();
+    $('gClose').onclick = function () {
+      $('game').classList.remove('show'); if (game) cancelAnimationFrame(game); game = null;
+      document.removeEventListener('keydown', kd); document.removeEventListener('keyup', kd);
+    };
+  }
+
   // Easter egg: 7 stuknięć w tarczę w ciągu 3 s → motyw „Nocny Strażnik” i napisy twórców.
   (function () {
     var taps = [];
@@ -258,7 +383,11 @@
         if (on) $('credits').classList.add('show'); else toast('Nocny Strażnik śpi. Dzień dobry! ☀️');
       }
     };
-    $('credits').onclick = function () { $('credits').classList.remove('show'); };
+    $('credits').onclick = function (e) {
+      if (e.target && (e.target.id === 'playBtn')) { openGame(); return; }
+      if (e.target && e.target.className === 'owl') { openGame(); return; }
+      $('credits').classList.remove('show');
+    };
   })();
 
   // ================= konto =================
@@ -286,7 +415,7 @@
       if (r0.ok) { if (r0.role === 'guardian') guardianRefresh(); else openDevice('LOCAL'); return; }
       var setup = !!r0.setup;
       main.innerHTML = '<div class="card pinpad"><h2>Strażnik</h2><p class="muted">' + (setup ? 'Pierwsze uruchomienie: ustaw kod admina (4–8 cyfr).' : 'Wpisz kod admina albo swój kod opiekuna.') + '</p>' +
-        '<input id="apin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">' +
+        '<input id="apin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="15" autocomplete="off">' +
         (setup ? '<p class="muted">Powtórz kod</p><input id="apin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">' : '') +
         '<p class="err" id="aErr">' + esc(msg || '') + '</p><button class="primary" id="aBtn">' + (setup ? 'Ustaw kod' : 'Otwórz') + '</button></div>';
       function go() {
@@ -294,6 +423,7 @@
         call({ action: 'auth', pin: $('apin').value }).then(function (r) {
           if (!r.ok) { $('aErr').textContent = r.error; $('apin').value = ''; if ($('apin2')) $('apin2').value = ''; return; }
           if (setup) toast('Kod admina ustawiony. Ustawienia i Cydia wymagają teraz kodu admina.');
+          if (r.egg) { toast('🥚 Znalazłeś easter egga!'); confetti(); }
           if (r.role === 'guardian') guardianRefresh(); else openDevice('LOCAL');
         });
       }
@@ -473,7 +603,7 @@
     var cfg = g.config, perms = g.perms, u = g.usage || {};
     if (u.day && u.day !== today()) u = {};
     var cb = (cfg.bonus && cfg.bonus.day === today()) ? cfg.bonus : {};
-    var h = birthdayBanner(cfg);
+    var h = birthdayBanner(cfg) + factCard(cfg);
     h += '<div class="card"><h2>Cześć, ' + esc(g.me.name) + '!</h2><p class="muted">' +
       (perms.canExtend ? 'Możesz dziś dodać jeszcze <b>' + fmt(perms.quotaLeft) + '</b> (z ' + fmt(perms.maxExtend) + ').' : 'Admin nie pozwolił Ci dodawać czasu.') +
       (perms.canSetHours ? ' Możesz ustawiać godziny dzieci.' : '') + '</p></div>';
@@ -668,7 +798,7 @@
   // ---------- Szybko ----------
   function viewQuick(v) {
     var u = usage();
-    var h = birthdayBanner(S.cfg) + '<div class="card"><h2>Nazwy poziomów</h2><div class="names">' +
+    var h = birthdayBanner(S.cfg) + factCard(S.cfg) + '<div class="card"><h2>Nazwy poziomów</h2><div class="names">' +
       '<label>Poziom 1<input type="text" id="qn1" maxlength="30" value="' + esc(levelName(1)) + '"></label>' +
       '<label>Poziom 2<input type="text" id="qn2" maxlength="30" value="' + esc(levelName(2)) + '"></label>' +
       '<label>Poziom 3<input type="text" value="Admin" disabled></label></div>' +
@@ -761,7 +891,7 @@
   function viewToday(v) {
     var u = usage();
     var cb = (S.cfg.bonus && S.cfg.bonus.day === today()) ? S.cfg.bonus : {};
-    var h = birthdayBanner(S.cfg) + '<div class="card"><h2>Osoby</h2>';
+    var h = birthdayBanner(S.cfg) + factCard(S.cfg) + '<div class="card"><h2>Osoby</h2>';
     people(S.cfg).forEach(function (x) {
       var rank = int(x.p.rank, 1);
       var bonus = int((u.levelBonus || {})[x.id], 0) + int((cb.people || {})[x.id], 0);
@@ -979,6 +1109,8 @@
       '<label class="row"><span>iPad pobiera zmiany z panelu co</span><select data-kind="int" data-def="10" data-path="syncMinutes">' +
         [1, 2, 5, 10, 15, 30, 60].map(function (m) { return '<option value="' + m + '">' + fmt(m) + '</option>'; }).join('') + '</select></label>' +
       '<label class="row"><span>Prezent urodzinowy dla dziecka (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="30" data-path="birthdayMinutes"></label>' +
+      '<label class="row"><span>Ciekawostka dnia (na iPadzie i w panelu)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="facts"></label>' +
+      '<label class="row"><span>Kod-niespodzianka (easter egg, włącza tryb admina)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="eggCode"></label>' +
       '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Zmiany zapisuje pasek na dole.</p></div>';
     if (!NATIVE) {
       h += '<div class="card"><h2>Ten iPad</h2>' +

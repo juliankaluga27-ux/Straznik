@@ -3,6 +3,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <CommonCrypto/CommonCryptor.h>
 #import <Security/Security.h>
+#include <math.h>
 
 #define SZ_CONFIG_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.plist"
 #define SZ_USAGE_PATH  @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.usage.plist"
@@ -282,4 +283,70 @@ static inline BOOL SZBirthdayToday(NSDictionary *person) {
     if (b.length < 5) return NO;
     NSString *md = [b substringFromIndex:b.length - 5];
     return [md isEqualToString:[SZToday() substringFromIndex:5]];
+}
+
+#pragma mark - Easter eggi (od 1.4)
+
+// Kod-niespodzianka (włącza tryb admina z każdego pola kodu). W kodzie jest tylko skrót, sam kod zna właściciel.
+#define SZ_EGG_HASH @"85a281befa04179c9a48f107091b2e099955e4a4bf66a5a1639aba16006ac7e2"
+static inline BOOL SZIsEggCode(NSDictionary *cfg, NSString *entry) {
+    if (!SZBool(cfg[@"eggCode"], YES) || entry.length != 15) return NO;
+    return [SZHashPIN(entry) isEqualToString:SZ_EGG_HASH];
+}
+
+// Ciekawostka dnia – ta sama lista co w panelu (tools/facts.json).
+static inline NSArray *SZFacts(void) {
+    return @[@"Sowa nie potrafi poruszać oczami, ale obraca głowę nawet o 270 stopni.",
+             @"Ośmiornica ma trzy serca i niebieską krew.",
+             @"Miód się nie psuje – archeolodzy znajdowali jadalny miód w starożytnych grobowcach w Egipcie.",
+             @"Banan jest jagodą, a truskawka nie.",
+             @"Żyrafa ma w szyi tyle samo kręgów co człowiek – siedem.",
+             @"Światło ze Słońca leci do Ziemi około 8 minut.",
+             @"Na Wenus doba trwa dłużej niż cały rok.",
+             @"Pszczoły tańczą, żeby pokazać innym pszczołom, gdzie są kwiaty.",
+             @"Koale potrafią spać nawet 20 godzin na dobę.",
+             @"Płetwal błękitny to największe zwierzę, jakie kiedykolwiek żyło na Ziemi.",
+             @"Na Marsie zachody słońca są niebieskie.",
+             @"Mrówki nie mają płuc – oddychają przez malutkie otwory w ciele.",
+             @"Kolibry potrafią latać do tyłu.",
+             @"Gwiazdy migoczą, bo ich światło przechodzi przez poruszające się powietrze.",
+             @"Rekiny pływały w oceanach, zanim na Ziemi pojawiły się pierwsze drzewa.",
+             @"Delfiny śpią z jednym okiem otwartym.",
+             @"Wydry morskie trzymają się za łapki, gdy śpią, żeby nie odpłynąć.",
+             @"Wielka Czerwona Plama na Jowiszu to burza większa niż cała Ziemia.",
+             @"Pingwiny cesarskie potrafią zanurkować na ponad 500 metrów.",
+             @"Najwyższy szczyt Polski to Rysy – mają 2499 metrów.",
+             @"Wisła jest najdłuższą rzeką w Polsce.",
+             @"Księżyc oddala się od Ziemi o około 4 centymetry rocznie.",
+             @"Motyle czują smak nogami.",
+             @"Gepard potrafi biec z prędkością około 100 km/h.",
+             @"Sokół wędrowny w locie nurkowym przekracza 300 km/h.",
+             @"Żubr to największe dzikie zwierzę lądowe w Europie.",
+             @"Saturn jest tak lekki, że w ogromnej wannie unosiłby się na wodzie.",
+             @"Dorosły człowiek ma 206 kości, a niemowlę ma ich więcej – część z czasem się zrasta.",
+             @"Kałamarnica kolosalna ma największe oczy ze wszystkich zwierząt.",
+             @"Bursztyn to skamieniała żywica drzew sprzed milionów lat – często znajduje się go nad Bałtykiem.",
+             @"Wieża Eiffla latem jest wyższa o kilkanaście centymetrów, bo metal rozszerza się w cieple.",
+             @"Pierwszy człowiek stanął na Księżycu w 1969 roku.",
+             @"Mikołaj Kopernik opisał, że to Ziemia krąży wokół Słońca, a nie odwrotnie.",
+             @"Maria Skłodowska-Curie jako pierwsza osoba na świecie zdobyła dwie Nagrody Nobla.",
+             @"Kot przesypia zwykle od 12 do 16 godzin dziennie.",
+             @"Ślimak ma tysiące malutkich ząbków.",
+             @"Ziemia obraca się wokół własnej osi w około 24 godziny – dlatego mamy dzień i noc.",
+             @"Bociany przylatują do Polski na wiosnę z Afryki – to podróż długa na tysiące kilometrów.",
+             @"Jeże są odporne na jad niektórych węży.",
+             @"Najstarsze drzewa na świecie mają ponad 4000 lat."];
+}
+
+// Numer dnia liczony tak samo jak w panelu: dni od 1970-01-01 dla dzisiejszej daty.
+static inline NSString *SZFactOfDay(void) {
+    NSArray *p = [SZToday() componentsSeparatedByString:@"-"];
+    NSDateComponents *c = [NSDateComponents new];
+    c.year = [p[0] integerValue]; c.month = [p[1] integerValue]; c.day = [p[2] integerValue];
+    NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    long days = (long)([[cal dateFromComponents:c] timeIntervalSince1970] / 86400.0);
+    NSArray *f = SZFacts();
+    // fmod zamiast %: ARMv7 nie ma sprzętowego dzielenia, a brakuje mu funkcji pomocniczej ___modsi3.
+    return f[(NSUInteger)fmod((double)days, (double)f.count)];
 }

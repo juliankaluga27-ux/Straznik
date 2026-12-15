@@ -64,6 +64,13 @@ Kod wyższego poziomu otwiera też aplikacje niższych poziomów.
 - **Urodziny dziecka:** w dniu urodzin życzenia z konfetti na iPadzie i w panelu, do tego dodatkowe minuty w prezencie (domyślnie 30).
 - **Odznaki dziecka:** ⭐ tydzień ze Strażnikiem, 🏅 7 dni w limicie, 🌱 7 dni bez dodatkowego czasu.
 - **7 stuknięć w tarczę 🛡 w nagłówku panelu:** motyw „Nocny Strażnik” z sową i napisami twórców.
+- **Gra „Sowa łapie gwiazdki”:** przycisk w napisach twórców albo stuknięcie sowy, a na klawiaturze wpisanie `gra`. Łapiesz gwiazdki i unikasz burz, a rekord się zapisuje.
+- **Ciekawostka dnia:** jest na ekranie kodu na iPadzie i w panelu. Stuknięcie 🔊 sprawia, że Strażnik czyta ją na głos.
+- **Kod-niespodzianka** wpisany w dowolne pole kodu Strażnika włącza tryb admina. Admin może go wyłączyć w zakładce Ogólne. W kodzie źródłowym jest tylko jego skrót.
+- **`3141` w polu kodu:** „π-ękny wynik!”.
+- **Między północą a 5 rano** Strażnik ziewa i przypomina, że pora spać.
+- **Od 1 grudnia do 6 stycznia** w panelu pada śnieg.
+- **Wpisanie `sowa` na klawiaturze w panelu:** przez ekran przelatuje sowa.
 
 ## Aplikacja Strażnik (od 1.3.0)
 

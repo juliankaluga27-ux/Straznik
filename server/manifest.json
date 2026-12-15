@@ -7,7 +7,8 @@
     "Panel opiekuna z uprawnieniami ustawianymi przez admina",
     "Prośby opiekunów do admina wysyłane mailem",
     "Ustawienie, co ile iPad pobiera zmiany",
-    "Easter eggi: urodziny, odznaki, Nocny Strażnik"
+    "Ciekawostka dnia z czytaniem na głos",
+    "Easter eggi: urodziny, odznaki, Nocny Strażnik, gra, śnieg i inne"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
@@ -15,7 +16,7 @@
     "api.php": "d072343f1128111cc084ea3a762ceb39adc88ee10dab060c530b92111905edb5",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "65ae85828f6dce3e9fc92fe0fbe762392e4103c9fbc27813cc192cefbd54c8c5",
+    "index.html": "033f670863236c10575bee234b989ddd01d3236aae1ea59adbb7453f3c209958",
     "lib.php": "c6506713eaa9de8a4997819e151134210d884916a5508207628cf82bbb343677"
   }
 }

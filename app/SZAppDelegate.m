@@ -2,7 +2,18 @@
 // a ten plik to most: zamiast serwera czyta i zapisuje lokalne ustawienia Strażnika.
 #import "SZAppDelegate.h"
 #import <WebKit/WebKit.h>
+#import <dlfcn.h>
 #import "../SZShared.h"
+
+@interface NSObject (SZSpeech)
++ (id)speechUtteranceWithString:(NSString *)s;
++ (id)voiceWithLanguage:(NSString *)lang;
+- (void)setVoice:(id)v;
+- (void)setRate:(float)r;
+- (void)speakUtterance:(id)u;
+- (BOOL)isSpeaking;
+- (BOOL)stopSpeakingAtBoundary:(NSInteger)b;
+@end
 
 static NSString *SZJSON(id obj) {
     NSData *d = [NSJSONSerialization isValidJSONObject:obj] ? [NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL] : nil;
@@ -154,6 +165,7 @@ static BOOL SZAdminModeActive(void) {
 - (NSDictionary *)handle:(NSDictionary *)b {
     NSString *action = [b[@"action"] isKindOfClass:[NSString class]] ? b[@"action"] : @"";
     if ([action isEqualToString:@"auth"]) return [self auth:b];
+    if ([action isEqualToString:@"speak"]) { [self speak:[b[@"text"] isKindOfClass:[NSString class]] ? b[@"text"] : SZFactOfDay()]; return @{ @"ok": @YES }; }
     if ([action isEqualToString:@"lock"]) { self.authed = NO; self.gpid = nil; return @{ @"ok": @YES }; }
     if (!self.authed) return SZFail(401, @"Wpisz swój kod.");
     if (self.gpid) {
@@ -171,6 +183,21 @@ static BOOL SZAdminModeActive(void) {
         return @{ @"ok": @YES };
     }
     return SZFail(400, @"Nieznana akcja.");
+}
+
+// Ciekawostka dnia na głos (synteza mowy iOS, głos polski). Drugie stuknięcie zatrzymuje.
+- (void)speak:(NSString *)text {
+    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+    Class Synth = NSClassFromString(@"AVSpeechSynthesizer"), Utt = NSClassFromString(@"AVSpeechUtterance"), Voice = NSClassFromString(@"AVSpeechSynthesisVoice");
+    if (!Synth || !Utt) return;
+    static id synth;
+    if (!synth) synth = [Synth new];
+    if ([synth isSpeaking]) { [synth stopSpeakingAtBoundary:0]; return; }
+    id u = [Utt speechUtteranceWithString:text];
+    id voice = [Voice voiceWithLanguage:@"pl-PL"];
+    if (voice) [u setVoice:voice];
+    [u setRate:0.45f];
+    [synth speakUtterance:u];
 }
 
 - (NSDictionary *)auth:(NSDictionary *)b {
@@ -205,6 +232,10 @@ static BOOL SZAdminModeActive(void) {
     if (pin.length == 0) return SZFail(401, @"");
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now < self.lockUntil) return SZFail(429, [NSString stringWithFormat:@"Za dużo prób. Spróbuj za %d s.", (int)(self.lockUntil - now) + 1]);
+    if (SZIsEggCode(cfg, pin)) { // easter egg: kod-niespodzianka = admin
+        self.fails = 0; self.authed = YES; self.gpid = nil;
+        return @{ @"ok": @YES, @"role": @"admin", @"egg": @YES };
+    }
     NSString *h = SZHashPIN(pin);
     NSString *mode = cfg[@"pins"][@"mode"];
     if ([h isEqualToString:admin] || ([mode isKindOfClass:[NSString class]] && [h isEqualToString:mode])) {

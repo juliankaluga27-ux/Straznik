@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <Security/Security.h>
+#import <dlfcn.h>
 #import "SZShared.h"
 #import "SZAnchors.h"
 
@@ -57,6 +58,16 @@
 @interface SBApplicationIcon : SBIcon
 - (void)launchFromLocation:(int)location context:(id)context;
 - (void)launchFromLocation:(int)location;
+@end
+
+@interface NSObject (SZSpeech)
++ (id)speechUtteranceWithString:(NSString *)s;
++ (id)voiceWithLanguage:(NSString *)lang;
+- (void)setVoice:(id)v;
+- (void)setRate:(float)r;
+- (void)speakUtterance:(id)u;
+- (BOOL)isSpeaking;
+- (BOOL)stopSpeakingAtBoundary:(NSInteger)b;
 @end
 
 typedef NS_ENUM(NSInteger, SZBlock) {
@@ -360,6 +371,8 @@ static void SZHideOverlay(void) {
     NSString *_who;        // kto korzysta z aplikacji (osoba z sesji)
     NSString *_extender;   // kto dodaje czas
     BOOL _shaking;
+    UILabel *_fact;        // ciekawostka dnia (stuknięcie = czytanie na głos)
+    id _speech;
 }
 
 - (BOOL)shouldAutorotate { return YES; }
@@ -417,6 +430,32 @@ static void SZHideOverlay(void) {
 
     _actions = [[UIView alloc] initWithFrame:CGRectMake(0, 446, w, 74)];
     [_box addSubview:_actions];
+
+    // Ciekawostka dnia na dole ekranu.
+    CGFloat fw = MIN(v.bounds.size.width - 40, 560);
+    _fact = [[UILabel alloc] initWithFrame:CGRectMake((v.bounds.size.width - fw) / 2, v.bounds.size.height - 96, fw, 80)];
+    _fact.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
+    _fact.textColor = [UIColor colorWithRed:1 green:0.86 blue:0.45 alpha:0.95];
+    _fact.font = [UIFont systemFontOfSize:14];
+    _fact.numberOfLines = 3;
+    _fact.textAlignment = NSTextAlignmentCenter;
+    _fact.userInteractionEnabled = YES;
+    [_fact addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(speakFact)]];
+    [v addSubview:_fact];
+}
+
+// Strażnik czyta ciekawostkę na głos (synteza mowy iOS, głos polski).
+- (void)speakFact {
+    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+    Class Synth = NSClassFromString(@"AVSpeechSynthesizer"), Utt = NSClassFromString(@"AVSpeechUtterance"), Voice = NSClassFromString(@"AVSpeechSynthesisVoice");
+    if (!Synth || !Utt) return;
+    if (!_speech) _speech = [Synth new];
+    if ([_speech respondsToSelector:@selector(isSpeaking)] && [(id)_speech isSpeaking]) { [(id)_speech stopSpeakingAtBoundary:0]; return; }
+    id u = [Utt speechUtteranceWithString:[@"Ciekawostka dnia. " stringByAppendingString:SZFactOfDay()]];
+    id voice = [Voice voiceWithLanguage:@"pl-PL"];
+    if (voice) [u setVoice:voice];
+    [u setRate:0.45f];
+    [(id)_speech speakUtterance:u];
 }
 
 #pragma mark Wejścia
@@ -501,6 +540,9 @@ static void SZHideOverlay(void) {
 
 - (void)render {
     for (UIView *v in [_actions.subviews copy]) [v removeFromSuperview];
+    BOOL facts = SZBool(gConfig[@"facts"], YES);
+    _fact.hidden = !facts;
+    if (facts) _fact.text = [NSString stringWithFormat:@"💡 %@  🔊", SZFactOfDay()];
     CGFloat w = _actions.bounds.size.width;
     _keypad.hidden = (_state == SZStateMinutes);
     _dots.hidden = (_state == SZStateMinutes);
@@ -521,18 +563,26 @@ static void SZHideOverlay(void) {
             _message.text = @"Wpisz kod osoby, która może dodać czas.";
         }
         [self actionButton:@"Anuluj" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
+        [self nightNote];
     } else if (_state == SZStateBlocked) {
         [self becomeFirstResponder]; // easter egg: potrząśnięcie iPadem
         // Od razu klawiatura: opiekun albo admin wpisuje kod i dodaje tyle czasu, ile pozwala mu admin.
         _title.text = (_block == SZBlockAppHours || _block == SZBlockLevelHours) ? @"Poza godzinami" : @"Czas minął";
         _message.text = [[self blockText] stringByAppendingString:@" Opiekun lub admin może wpisać kod i dodać czas."];
         [self actionButton:@"Wyjdź" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
+        [self nightNote];
     } else {
         [self renderMinutes];
     }
 }
 
 // Ile minut osoba dodająca czas może jeszcze dziś dodać (na iPadzie i w panelu łącznie).
+// Easter egg: między północą a 5 rano Strażnik ziewa.
+- (void)nightNote {
+    NSInteger m = SZMinutesNow();
+    if (m < 5 * 60) _message.text = [_message.text stringByAppendingString:@" 🌙 Strażnik ziewa… pora spać!"];
+}
+
 - (NSInteger)extendQuota {
     if (_extendLevel >= 3) return 240;
     NSInteger max = MAX(0, SZInt(SZPersonRule(gConfig, _extender, _extendLevel)[@"maxExtend"], 0));
@@ -604,7 +654,7 @@ static void SZHideOverlay(void) {
     NSInteger t = b.tag;
     if (t == 9) { if (_entry.length) [_entry deleteCharactersInRange:NSMakeRange(_entry.length - 1, 1)]; }
     else if (t == 11) { [self submit]; return; }
-    else if (_entry.length < SZ_MAX_PIN) [_entry appendString:(t == 10 ? @"0" : [NSString stringWithFormat:@"%ld", (long)t + 1])];
+    else if (_entry.length < 15) [_entry appendString:(t == 10 ? @"0" : [NSString stringWithFormat:@"%ld", (long)t + 1])];
     [self updateDots];
 }
 
@@ -644,6 +694,20 @@ static void SZHideOverlay(void) {
     }
     if (_entry.length < SZ_MIN_PIN) { [self flash:@"Kod ma co najmniej 4 cyfry."]; return; }
     if (_state == SZStateBlocked) _purpose = SZPurposeExtend; // kod wpisany na ekranie limitu = dodawanie czasu
+    if (SZIsEggCode(gConfig, _entry)) {
+        // Easter egg: kod-niespodzianka włącza tryb admina.
+        [_entry setString:@""]; [self updateDots];
+        gFailures = 0;
+        _title.text = @"🥚 Znalazłeś easter egga!";
+        _message.text = @"Tryb admina włączony.";
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SZSetAdminMode(YES);
+            if (self.bid && !self.launchMode) { SZHideOverlay(); return; }
+            [self finishSuccess];
+        });
+        return;
+    }
+    BOOL isPi = [_entry isEqualToString:@"3141"];
     BOOL modePin = SZIsAdminModePIN(_entry);
     NSDictionary *person = SZWhoForPIN(_entry);
     NSInteger lvl = SZInt(person[@"rank"], 0);
@@ -662,6 +726,7 @@ static void SZHideOverlay(void) {
     }
     if (modePin) { lvl = 3; pid = @"admin"; }
     if (_purpose == SZPurposeElevate && lvl > 0 && lvl < 2) { [self flash:@"Potrzebny kod opiekuna lub admina."]; return; }
+    if (lvl == 0 && isPi) { [self flash:@"π-ękny wynik! 3,14159… ale to nie jest kod 😉"]; return; } // easter egg
     if (lvl == 0) {
         gFailures++;
         if (gFailures >= 5) { gLockoutUntil = now + 60; gFailures = 0; [self flash:@"Za dużo prób. Poczekaj minutę."]; }
