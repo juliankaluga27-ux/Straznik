@@ -44,8 +44,8 @@
   .app { border-top:1px solid var(--line); }
   .app > button { width:100%; text-align:left; border:0; padding:10px 0; background:none; display:flex; justify-content:space-between; gap:10px; }
   .app .editor { padding:4px 0 14px; }
-  .days { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap:6px 12px; }
-  .days label { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:14px; }
+  .days { display:flex; flex-wrap:wrap; margin:0 -6px; }
+  .days label { display:flex; justify-content:space-between; align-items:center; font-size:14px; flex:1 1 150px; margin:3px 6px; }
   .days input { width:70px; text-align:right; }
   .qrow { display:grid; grid-template-columns: 1fr auto; gap:6px 10px; padding:12px 0; border-top:1px solid var(--line); }
   .qrow:first-of-type { border-top:0; }
@@ -63,6 +63,10 @@
   #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:10px; opacity:0; transition:opacity .2s; pointer-events:none; }
   #toast.show { opacity:.95; }
   .hidden { display:none !important; }
+  .notime { font-size:14px; color:var(--muted); font-style:italic; }
+  .pinpad { max-width:320px; margin:0 auto; text-align:center; }
+  .pinpad input { font-size:28px; text-align:center; letter-spacing:6px; width:100%; }
+  body.native header { padding-top:24px; }
   .pill { font-size:12px; background:var(--acc2); color:var(--acc); border-radius:20px; padding:2px 8px; white-space:nowrap; }
   .dev { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 0; border-top:1px solid var(--line); }
   .dev:first-of-type { border-top:0; }
@@ -87,6 +91,11 @@
   var DAYS = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
   var S = { me: null, device: '', data: null, cfg: null, rev: 0, newPins: {}, dirty: false, tab: 'quick', open: null, filter: '', qfilter: '', screen: 'login' };
   var main = document.getElementById('main');
+  // W aplikacji Strażnik na iPadzie strona działa lokalnie przez natywny most zamiast przez serwer.
+  var NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.straznik);
+  var pending = {}, seq = 0;
+  window.__szReply = function (id, res) { var cb = pending[id]; delete pending[id]; if (cb) cb(res); };
+  if (NATIVE) document.body.className = 'native';
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -97,6 +106,12 @@
   }
   function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('show'); }, 2200); }
   function call(body) {
+    if (NATIVE) {
+      return new Promise(function (resolve) {
+        var id = ++seq; pending[id] = resolve;
+        window.webkit.messageHandlers.straznik.postMessage({ id: id, body: body });
+      });
+    }
     return fetch(API, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Straznik' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'Serwer zwrócił błąd (' + r.status + ').' }; }).then(function (j) { j._status = r.status; return j; }); })
@@ -131,6 +146,7 @@
 
   // ================= konto =================
   function start() {
+    if (NATIVE) { nativeLock(); return; }
     call({ action: 'me' }).then(function (r) {
       if (!r.ok) { main.innerHTML = '<div class="card err">' + esc(r.error) + '</div>'; return; }
       S.me = r;
@@ -138,6 +154,30 @@
       if (S.device && r.devices.some(function (d) { return d.code === S.device; })) openDevice(S.device);
       else if (r.devices.length === 1) openDevice(r.devices[0].code);
       else showDevices();
+    });
+  }
+
+  // Wejście do aplikacji na iPadzie: kod admina (w trybie admina bez kodu). Przy pierwszym uruchomieniu ustawia się kod admina.
+  window.__szLock = function () { S.dirty = false; $('savebar').classList.remove('show'); nativeLock(); };
+  function nativeLock(msg) {
+    S.screen = 'auth'; headerFor(null);
+    call({ action: 'auth', pin: '' }).then(function (r0) {
+      if (r0.ok) { openDevice('LOCAL'); return; }
+      var setup = !!r0.setup;
+      main.innerHTML = '<div class="card pinpad"><h2>Strażnik</h2><p class="muted">' + (setup ? 'Pierwsze uruchomienie: ustaw kod admina (4–8 cyfr).' : 'Wpisz kod admina.') + '</p>' +
+        '<input id="apin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">' +
+        (setup ? '<p class="muted">Powtórz kod</p><input id="apin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">' : '') +
+        '<p class="err" id="aErr">' + esc(msg || '') + '</p><button class="primary" id="aBtn">' + (setup ? 'Ustaw kod' : 'Otwórz') + '</button></div>';
+      function go() {
+        if (setup && $('apin').value !== $('apin2').value) { $('aErr').textContent = 'Kody się różnią.'; return; }
+        call({ action: 'auth', pin: $('apin').value }).then(function (r) {
+          if (!r.ok) { $('aErr').textContent = r.error; $('apin').value = ''; if ($('apin2')) $('apin2').value = ''; return; }
+          if (setup) toast('Kod admina ustawiony. Ustawienia i Cydia wymagają teraz kodu admina.');
+          openDevice('LOCAL');
+        });
+      }
+      $('aBtn').onclick = go;
+      $(setup ? 'apin2' : 'apin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
     });
   }
 
@@ -169,7 +209,7 @@
       });
     }
     $('authBtn').onclick = go;
-    $('pass').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !reg) go(); });
+    $('pass').addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.keyCode === 13) && !reg) go(); });
     if ($('switchBtn')) $('switchBtn').onclick = function () { showAuth(reg ? 'login' : 'register', canRegister); };
   }
 
@@ -231,13 +271,13 @@
 
   function refresh() {
     return call({ action: 'get', device: S.device }).then(function (r) {
-      if (!r.ok) { if (r._status === 401) start(); else { toast(r.error); showDevices(); } return; }
+      if (!r.ok) { if (r._status === 401) start(); else if (NATIVE) nativeLock(r.error); else { toast(r.error); showDevices(); } return; }
       S.data = norm(r);
       S.cfg = norm(JSON.parse(JSON.stringify(r.config || {})));
       S.rev = r.rev; S.newPins = {}; S.dirty = false;
       $('savebar').classList.remove('show');
-      $('accountBtn').classList.remove('hidden'); $('refreshBtn').classList.remove('hidden');
-      $('status').textContent = (r.name || 'iPad') + ': ' + ago(r.seen ? r.now - r.seen : 0);
+      $('accountBtn').classList.toggle('hidden', NATIVE); $('refreshBtn').classList.remove('hidden');
+      $('status').textContent = NATIVE ? (S.data.adminMode ? 'Tryb admina' : 'Ten iPad') : (r.name || 'iPad') + ': ' + ago(r.seen ? r.now - r.seen : 0);
       render();
     });
   }
@@ -272,18 +312,19 @@
   $('discardBtn').onclick = refresh;
   $('refreshBtn').onclick = function () { if (confirmLeave()) refresh(); };
   $('accountBtn').onclick = showAccount;
-  $('homeBtn').onclick = function () { if (S.me && S.me.user) showDevices(); };
+  $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
   var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['apps', 'Aplikacje'], ['levels', 'Poziomy'], ['general', 'Ogólne'], ['pins', 'Kody']];
+  if (NATIVE) TABS.push(['ipad', 'Ten iPad']);
   function render() {
     main.innerHTML = '<nav id="tabs"></nav><div id="view"></div>';
     $('tabs').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') +
-      '<button id="backBtn">Moje iPady</button>';
+      (NATIVE ? '<button id="backBtn">Zablokuj</button>' : '<button id="backBtn">Moje iPady</button>');
     Array.prototype.forEach.call($('tabs').querySelectorAll('[data-tab]'), function (b) {
       b.onclick = function () { S.tab = b.getAttribute('data-tab'); render(); };
     });
-    $('backBtn').onclick = showDevices;
-    ({ quick: viewQuick, today: viewToday, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins })[S.tab]($('view'));
+    $('backBtn').onclick = NATIVE ? function () { if (confirmLeave()) call({ action: 'lock' }).then(function () { S.dirty = false; nativeLock(); }); } : showDevices;
+    ({ quick: viewQuick, today: viewToday, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad })[S.tab]($('view'));
   }
 
   function bind(root) {
@@ -338,7 +379,7 @@
       '<label>Poziom 3<input type="text" value="Admin" disabled></label></div>' +
       '<p class="muted">Zmiana zapisuje się od razu.</p></div>';
     h += '<div class="card"><h2>Aplikacje</h2><input type="search" id="qfilter" class="wide" placeholder="Szukaj aplikacji" value="' + esc(S.qfilter) + '"><div id="qlist"></div>' +
-      '<p class="muted">Poziom: jaki kod jest potrzebny do otwarcia. „Bez kodu” = dziecko otwiera samo. „Limit” to minuty dziennie (puste = bez limitu). Przyciski +15/+30/+60/+… dodają czas tylko na dziś. „Nie liczy się do limitu” = czas tej aplikacji nie zużywa łącznego limitu dziecka.</p></div>';
+      '<p class="muted">Poziom: jaki kod jest potrzebny do otwarcia. „Bez kodu” = otwiera się sama i nie ma limitu czasu. „Limit” to minuty dziennie (puste = bez limitu). Przyciski +15/+30/+60/+… dodają czas tylko na dziś. „Nie liczy się do limitu” = czas tej aplikacji nie zużywa łącznego limitu poziomu.</p></div>';
     v.innerHTML = h;
     [1, 2].forEach(function (l) {
       $('qn' + l).onchange = function () {
@@ -361,16 +402,18 @@
         var rule = (S.cfg.apps || {})[a.bid] || {};
         var lvl = int(rule.level, -1);
         var lim = limitToday(rule), bonus = bonusFor('apps', a.bid), usedMin = Math.floor((used[a.bid] || 0) / 60);
-        var info = fmt(usedMin) + ' dziś' + ((lim !== 0 || bonus) ? ' z ' + fmt(Math.max(0, lim) + bonus) : '');
+        var eff = lvl < 0 ? int(S.cfg.defaultLevel, 0) : lvl;
+        var info = eff === 0 ? 'bez kodu – bez limitu czasu' : fmt(usedMin) + ' dziś' + ((lim !== 0 || bonus) ? ' z ' + fmt(Math.max(0, lim) + bonus) : '');
         var noCount = rule.countLevel === false;
         var radios = [[-1, 'Domyślny'], [0, 'Bez kodu'], [1, levelName(1)], [2, levelName(2)], [3, 'Admin']].map(function (o) {
           return '<label class="' + (lvl === o[0] ? 'on' : '') + '"><input type="radio" name="lv_' + esc(a.bid) + '" value="' + o[0] + '"' + (lvl === o[0] ? ' checked' : '') + '>' + esc(o[1]) + '</label>';
         }).join('');
         out += '<div class="qrow" data-bid="' + esc(a.bid) + '"><div class="name">' + esc(a.name) + '</div><div class="muted">' + info + '</div>' +
           '<div class="ctrls"><div class="radios">' + radios + '</div></div>' +
+          (eff === 0 ? '<div class="ctrls notime">Aplikacje bez kodu nie mają limitu czasu.</div></div>' :
           '<div class="ctrls quick"><label class="muted">Limit <input type="number" min="0" inputmode="numeric" data-q="limit" placeholder="brak" value="' + esc(rule.limit == null ? '' : rule.limit) + '"> min</label>' +
           '<button data-q="add" data-m="15">+15</button><button data-q="add" data-m="30">+30</button><button data-q="add" data-m="60">+60</button><button data-q="custom">+ …</button>' +
-          '<label class="muted"><input type="checkbox" data-q="nocount"' + (noCount ? ' checked' : '') + '> nie liczy się do limitu</label></div></div>';
+          '<label class="muted"><input type="checkbox" data-q="nocount"' + (noCount ? ' checked' : '') + '> nie liczy się do limitu</label></div></div>');
       });
       $('qlist').innerHTML = out;
       Array.prototype.forEach.call($('qlist').querySelectorAll('.qrow'), function (row) {
@@ -381,6 +424,7 @@
             quick(function (cfg) { obj(obj(cfg, 'apps'), bid).level = val; }, name + ': ' + (val < 0 ? 'poziom domyślny' : val === 0 ? 'bez kodu' : levelName(val)));
           };
         });
+        if (!row.querySelector('[data-q=limit]')) return; // aplikacja bez kodu: tylko wybór poziomu
         row.querySelector('[data-q=nocount]').onchange = function () {
           var off = this.checked;
           quick(function (cfg) { var r = obj(obj(cfg, 'apps'), bid); if (off) r.countLevel = false; else delete r.countLevel; },
@@ -481,7 +525,9 @@
           '<h3>Dozwolone godziny</h3>' + hoursHtml(base) +
           '<h3>Dodawanie czasu</h3><label class="row"><span>Kto może dodać czas</span><select data-kind="int" data-def="1" data-path="' + base + '|extendLevel">' +
             '<option value="1">' + esc(levelName(1)) + ' i wyżej</option><option value="2">' + esc(levelName(2)) + ' i wyżej</option><option value="3">Tylko admin</option></select></label>' +
-          '<p><button class="danger" id="delRule">Usuń regułę</button></p></div>';
+          '<p><button class="danger" id="delRule">Usuń regułę</button>' +
+          (a.user ? ' <button class="danger" id="uninstallBtn">Usuń aplikację z iPada</button>' : '') + '</p>' +
+          (((S.cfg.uninstall || {})[a.bid]) ? '<p class="muted">Zlecono usunięcie z iPada. Stanie się przy najbliższej synchronizacji.</p>' : '') + '</div>';
       }
       h += '</div>';
     });
@@ -491,6 +537,12 @@
       b.onclick = function () { var bid = b.getAttribute('data-bid'); S.open = S.open === bid ? null : bid; viewApps(v); };
     });
     if ($('delRule')) $('delRule').onclick = function () { delete obj(S.cfg, 'apps')[S.open]; markDirty(); viewApps(v); };
+    if ($('uninstallBtn')) $('uninstallBtn').onclick = function () {
+      var bid = S.open, name = appName(bid);
+      if (!confirm('Usunąć „' + name + '” z iPada razem z jej danymi? Tego nie da się cofnąć.')) return;
+      quick(function (cfg) { obj(cfg, 'uninstall')[bid] = Math.floor(Date.now() / 1000); },
+            NATIVE ? name + ': usuwanie…' : name + ': zostanie usunięta przy najbliższej synchronizacji iPada');
+    };
     bind(v);
   }
 
@@ -513,24 +565,88 @@
   }
 
   function viewGeneral(v) {
-    v.innerHTML = '<div class="card"><h2>Ogólne</h2>' +
+    var cy = (S.cfg.apps || {})['com.saurik.Cydia'] || {};
+    var cyLvl = int(cy.level, -1); if (cyLvl < 0) cyLvl = int(S.cfg.defaultLevel, 0);
+    var cyRadios = [[0, 'Bez kodu'], [1, levelName(1)], [2, levelName(2)], [3, 'Tylko admin']].map(function (o) {
+      return '<label class="' + (cyLvl === o[0] ? 'on' : '') + '"><input type="radio" name="cydia" value="' + o[0] + '"' + (cyLvl === o[0] ? ' checked' : '') + '>' + esc(o[1]) + '</label>';
+    }).join('');
+    var h = '<div class="card"><h2>Cydia i usuwanie aplikacji</h2>' +
+      '<p class="muted">Kto może otworzyć Cydię (instalowanie i odinstalowywanie tweaków, także Strażnika):</p>' +
+      '<div class="radios" id="cydiaRadios">' + cyRadios + '</div>' +
+      '<label class="row" style="margin-top:8px"><span>Usuwanie aplikacji tylko w trybie admina</span><input type="checkbox" id="noDel"' + (S.cfg.childNoDelete === false ? '' : ' checked') + '></label>' +
+      '<p class="muted">Aplikację z iPada usuniesz też zdalnie: Aplikacje → wybierz aplikację → „Usuń aplikację z iPada”.</p></div>' +
+      '<div class="card"><h2>Ogólne</h2>' +
       '<label class="row"><span>Strażnik włączony</span><input type="checkbox" data-kind="bool" data-def="1" data-path="enabled"></label>' +
       '<label class="row"><span>Domyślny poziom aplikacji</span><select data-kind="int" data-def="0" data-path="defaultLevel">' + levelOptions(false) + '</select></label>' +
       '<label class="row"><span>Odblokowanie ważne po wyjściu (min)</span><input class="short" type="number" min="0" data-path="grace" placeholder="1"></label>' +
-      '<label class="row"><span>Usuwanie aplikacji tylko w trybie admina</span><input type="checkbox" data-kind="bool" data-def="1" data-path="childNoDelete"></label>' +
-      '<label class="row"><span>Aplikacje bez kodu liczą się do limitu poziomu 1</span><input type="checkbox" data-kind="bool" data-def="1" data-path="freeCountsLevel"></label>' +
       '<label class="row"><span>Zablokowanie ekranu kończy tryb admina</span><input type="checkbox" data-kind="bool" data-def="1" data-path="adminExitOnLock"></label>' +
-      '</div><div class="card"><h2>Ten iPad</h2>' +
-      '<label class="row"><span>Nazwa iPada</span><input type="text" id="devName" maxlength="60" value="' + esc(S.data.name || '') + '"></label>' +
-      '<p class="muted">Kod urządzenia: ' + esc(S.device.slice(0, 4) + '-' + S.device.slice(4)) + (S.data.version ? ' · Strażnik ' + esc(S.data.version) : '') + '</p>' +
-      '<button class="danger" id="unpairBtn">Usuń iPada z konta</button></div>';
+      '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Zmiany zapisuje pasek na dole.</p></div>';
+    if (!NATIVE) {
+      h += '<div class="card"><h2>Ten iPad</h2>' +
+        '<label class="row"><span>Nazwa iPada</span><input type="text" id="devName" maxlength="60" value="' + esc(S.data.name || '') + '"></label>' +
+        '<p class="muted">Kod urządzenia: ' + esc(S.device.slice(0, 4) + '-' + S.device.slice(4)) + (S.data.version ? ' · Strażnik ' + esc(S.data.version) : '') +
+        '. iPad pobiera zmiany z panelu co 10 minut.</p>' +
+        '<button class="danger" id="unpairBtn">Usuń iPada z konta</button></div>';
+    }
+    v.innerHTML = h;
     bind(v);
-    $('devName').onchange = function () {
-      call({ action: 'rename_device', device: S.device, name: this.value }).then(function (r) { toast(r.ok ? 'Nazwa zmieniona.' : r.error); if (r.ok) refresh(); });
+    Array.prototype.forEach.call(v.querySelectorAll('input[name=cydia]'), function (r) {
+      r.onchange = function () {
+        var val = int(r.value, 3);
+        quick(function (cfg) { var a = obj(obj(cfg, 'apps'), 'com.saurik.Cydia'); a.level = val; a.noDelete = true; },
+              'Cydia: ' + (val === 0 ? 'bez kodu' : val === 3 ? 'tylko admin' : levelName(val)));
+      };
+    });
+    $('noDel').onchange = function () {
+      var on = this.checked;
+      quick(function (cfg) { cfg.childNoDelete = on; }, on ? 'Usuwanie tylko w trybie admina.' : 'Usuwanie aplikacji dozwolone.');
     };
-    $('unpairBtn').onclick = function () {
-      if (!confirm('Usunąć tego iPada z konta? Ustawienia na iPadzie zostaną bez zmian.')) return;
-      call({ action: 'unpair', device: S.device }).then(function () { S.dirty = false; showDevices(); });
+    if (!NATIVE) {
+      $('devName').onchange = function () {
+        call({ action: 'rename_device', device: S.device, name: this.value }).then(function (r) { toast(r.ok ? 'Nazwa zmieniona.' : r.error); if (r.ok) refresh(); });
+      };
+      $('unpairBtn').onclick = function () {
+        if (!confirm('Usunąć tego iPada z konta? Ustawienia na iPadzie zostaną bez zmian.')) return;
+        call({ action: 'unpair', device: S.device }).then(function () { S.dirty = false; showDevices(); });
+      };
+    }
+  }
+
+  // Tylko w aplikacji na iPadzie: zdalny panel i kod blokady iPada dla trybu admina.
+  function viewIpad(v) {
+    var rm = S.data.remote || {}, dp = S.data.devicePass || {};
+    var code = rm.device ? rm.device.slice(0, 4) + '-' + rm.device.slice(4) : '';
+    var h = '<div class="card"><h2>Tryb admina z ekranu blokady</h2>' +
+      '<p class="muted">Po zapisaniu kodu blokady iPada możesz na ekranie blokady wpisać kod admina zamiast zwykłego kodu – iPad odblokuje się w trybie admina. ' +
+      'Kod admina musi mieć tyle cyfr, ile kod blokady iPada (przy 4- lub 6-cyfrowym kodzie iPada).</p>' +
+      '<p><b>Stan:</b> ' + (dp.valid ? '<span class="ok">działa</span>' : dp.set ? '<span class="err">kod admina się zmienił – zapisz kod iPada ponownie</span>' : 'nie ustawiono') + '</p>' +
+      '<label class="row"><span>Kod blokady iPada</span><input id="dpass" type="password" autocomplete="off"></label>' +
+      '<label class="row"><span>Kod trybu admina</span><input id="dadmin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off"></label>' +
+      '<p class="err" id="dErr"></p><button class="primary" id="dSave">Zapisz</button>' + (dp.set ? ' <button class="danger" id="dClear">Wyłącz</button>' : '') + '</div>';
+    h += '<div class="card"><h2>Zdalny panel</h2>' +
+      '<label class="row"><span>Zdalny panel włączony</span><input type="checkbox" id="rOn"' + (rm.enabled ? ' checked' : '') + '></label>';
+    if (rm.enabled) {
+      h += '<p>Kod urządzenia: <b style="font-size:20px;letter-spacing:2px">' + esc(code) + '</b></p>' +
+        '<label class="row"><span>Serwer</span><input type="text" id="rSrv" value="' + esc(rm.server || '') + '" placeholder="' + esc(rm.defaultServer || '') + '"></label>' +
+        '<p class="muted">Ostatnia synchronizacja: ' + esc(rm.lastOk || 'jeszcze nie było') + (rm.error ? '<br><span class="err">Błąd: ' + esc(rm.error) + '</span>' : '') +
+        '<br>iPad pobiera zmiany z panelu co 10 minut, a zmiany z iPada wysyła od razu.</p>' +
+        '<button id="rSync">Synchronizuj teraz</button> <button class="danger" id="rNew">Nowy kod urządzenia</button>';
+    }
+    h += '</div><div class="card"><p class="muted">Strażnik ' + esc(S.data.version || '') + (S.data.adminMode ? ' · iPad jest w trybie admina' : '') + '</p></div>';
+    v.innerHTML = h;
+    $('dSave').onclick = function () {
+      call({ action: 'devpass_set', passcode: $('dpass').value, adminPin: $('dadmin').value }).then(function (r) {
+        if (!r.ok) { $('dErr').textContent = r.error; return; }
+        toast('Zapisano. Wpisz kod admina na ekranie blokady, żeby wejść w tryb admina.'); refresh();
+      });
+    };
+    if ($('dClear')) $('dClear').onclick = function () { call({ action: 'devpass_clear' }).then(function () { toast('Wyłączono.'); refresh(); }); };
+    $('rOn').onchange = function () { call({ action: 'remote_set', enabled: this.checked }).then(refresh); };
+    if ($('rSrv')) $('rSrv').onchange = function () { call({ action: 'remote_set', server: this.value.trim() }).then(function () { toast('Zapisano adres serwera.'); refresh(); }); };
+    if ($('rSync')) $('rSync').onclick = function () { call({ action: 'remote_set', syncNow: true }).then(function () { toast('Synchronizacja za kilka sekund.'); setTimeout(refresh, 5000); }); };
+    if ($('rNew')) $('rNew').onclick = function () {
+      if (!confirm('Nowy kod urządzenia? Stary kod przestanie działać w panelu w sieci i trzeba będzie dodać iPada ponownie.')) return;
+      call({ action: 'remote_set', newCode: true }).then(refresh);
     };
   }
 
@@ -545,7 +661,7 @@
         '<input class="short" type="password" inputmode="numeric" maxlength="8" data-pin="' + l + '" placeholder="nowy kod"></label>';
       if (l !== '3' && set[l]) h += '<p style="text-align:right;margin:0 0 6px"><button class="danger" data-rm="' + l + '">Usuń kod</button></p>';
     });
-    v.innerHTML = h + '<p class="muted">Kod trybu admina wpisany na iPadzie (po przytrzymaniu ikony, po wpisaniu „kod” w Spotlight albo w zwykłym polu kodu) włącza tryb admina: wszystko odblokowane, można usuwać aplikacje, czas się nie liczy. Wyjście: przycisk ADMIN u góry ekranu.</p></div>';
+    v.innerHTML = h + '<p class="muted">Kod trybu admina wpisany na ekranie blokady zamiast zwykłego kodu iPada (po jednorazowym ustawieniu w aplikacji Strażnik → Ten iPad) albo w polu kodu Strażnika włącza tryb admina: wszystko odblokowane, Cydia, usuwanie aplikacji, czas się nie liczy. Wyjście: przycisk ADMIN u góry ekranu. Dwa szybkie stuknięcia ikony = wejście do aplikacji kodem opiekuna lub admina.</p></div>';
     Array.prototype.forEach.call(v.querySelectorAll('[data-pin]'), function (el) {
       el.onchange = function () {
         var l = el.getAttribute('data-pin');

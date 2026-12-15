@@ -44,25 +44,42 @@ Kod wyższego poziomu otwiera też aplikacje niższych poziomów.
 - Odblokowanie zostaje ważne przez ustawioną liczbę minut po wyjściu z aplikacji. Zablokowanie ekranu zawsze je kasuje.
 - Po 5 błędnych kodach klawiatura blokuje się na minutę.
 
-## Tryb dziecka i tryb admina (od 1.2.0)
+## Aplikacja Strażnik (od 1.3.0)
 
-Domyślnie iPad jest w trybie dziecka. Aplikacje „Bez kodu” otwierają się same, a ich czas liczy się do łącznego limitu poziomu 1. Aplikacja z wyłączonym „Liczy się do limitu poziomu” działa także po wyczerpaniu tego limitu.
+Na ekranie głównym jest aplikacja Strażnik z tym samym interfejsem co panel w sieci. Przy pierwszym uruchomieniu ustawiasz w niej kod admina, a potem przy każdym wejściu go wpisujesz. W trybie admina aplikacja otwiera się bez kodu.
 
-Tryb admina włączysz osobnym kodem trybu admina. Gdy go nie ustawisz, działa kod poziomu 3. Kod można wpisać w trzech miejscach:
+Zakładki aplikacji:
 
-- po przytrzymaniu ikony dowolnej aplikacji,
-- po wpisaniu „kod” albo „code” w wyszukiwarce Spotlight,
-- w każdym zwykłym polu kodu.
+- **Szybko:** poziom kodu aplikacji, limity, dodawanie czasu i nazwy poziomów.
+- **Dzisiaj:** dzisiejsze użycie.
+- **Aplikacje:** pełne reguły, w tym usuwanie aplikacji z iPada.
+- **Poziomy.**
+- **Ogólne:** dostęp do Cydii i usuwanie aplikacji.
+- **Kody.**
+- **Ten iPad:** zdalny panel i kod blokady iPada dla trybu admina.
 
-W trybie admina:
+## Tryb dziecka i tryb admina
+
+Domyślnie iPad jest w trybie dziecka. Aplikacje „Bez kodu” otwierają się same i nie mają limitu czasu. Aplikacje z poziomem wymagają kodu, a ich czas liczy się do limitów.
+
+**Wejście w tryb admina.** Na ekranie blokady wpisz kod trybu admina zamiast zwykłego kodu iPada. Wcześniej trzeba raz zapisać kod blokady iPada w aplikacji Strażnik → Ten iPad. Kod iPada jest tam zaszyfrowany kodem admina i nie trafia na serwer.
+
+Kod admina musi mieć tyle cyfr, ile kod blokady iPada, jeśli ten jest 4- albo 6-cyfrowy. Kod trybu admina działa też w każdym polu kodu Strażnika.
+
+**W trybie admina:**
 
 - wszystko jest odblokowane,
 - można przestawiać i usuwać aplikacje,
+- Cydia jest dostępna,
 - czas się nie liczy.
 
-U góry ekranu widać wtedy czerwony przycisk ADMIN. Stuknięcie go kończy tryb admina. Zablokowanie ekranu też go kończy, ale tę opcję można wyłączyć.
+U góry ekranu widać przycisk ADMIN, a stuknięcie go kończy tryb admina. Zablokowanie ekranu też go kończy, ale tę opcję można wyłączyć.
 
-W trybie dziecka przytrzymanie ikony pokazuje pole kodu zamiast trybu edycji. Kod poziomu otwiera wtedy tę aplikację.
+**Dwa szybkie stuknięcia ikony** to wejście do aplikacji kodem opiekuna albo admina.
+
+**Koniec czasu.** Gdy skończy się czas, na ekranie aplikacji od razu jest klawiatura. Opiekun albo admin wpisuje kod i dodaje tyle minut, ile pozwala mu admin.
+
+W trybie dziecka przytrzymanie ikony nic nie robi.
 
 ## Zdalny panel
 
@@ -81,7 +98,9 @@ W zakładce „Szybko” możesz:
 - wyłączyć liczenie czasu aplikacji do limitu,
 - zmienić nazwy poziomów.
 
-iPad synchronizuje się z serwerem co minutę, gdy ekran jest odblokowany, i co 10 minut, gdy jest zablokowany. Każda synchronizacja to jedno krótkie zapytanie, więc wpływ na baterię jest niewielki.
+iPad pobiera zmiany z panelu co 10 minut. Zmiany zrobione na iPadzie wysyła od razu. Każda synchronizacja to jedno krótkie zapytanie, więc wpływ na baterię jest pomijalny.
+
+W panelu ustawisz też, kto może otwierać Cydię, i zlecisz usunięcie aplikacji z iPada. Usunięcie nastąpi przy najbliższej synchronizacji.
 
 ## Gdy zapomnisz kodu admina
 
@@ -91,7 +110,7 @@ iPad synchronizuje się z serwerem co minutę, gdy ekran jest odblokowany, i co 
 ## Ograniczenia
 
 - Tweak nie zablokuje pojedynczych funkcji wewnątrz innych aplikacji, np. zakupów w grze. Blokuje całe aplikacje.
-- Siri nie otwiera pola kodu. Na iOS 9 nie da się tego pewnie podpiąć, dlatego jest Spotlight.
+- Odblokowanie iPada odciskiem palca (Touch ID) zawsze otwiera tryb dziecka.
 - Ktoś, kto zna tryb bezpieczny Substrate albo ma dostęp przez SSH, może obejść blokadę.
 
 ## Budowanie

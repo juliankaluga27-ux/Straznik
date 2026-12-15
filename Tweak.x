@@ -28,8 +28,16 @@
 - (BOOL)handleMenuButtonTap;
 @end
 
+@interface NSObject (SZPrivateLS)
++ (id)defaultWorkspace;
++ (id)applicationProxyForIdentifier:(NSString *)bid;
+- (NSString *)applicationType;
+- (BOOL)uninstallApplication:(NSString *)bid withOptions:(NSDictionary *)options;
+@end
+
 @interface SBApplicationController : NSObject
 + (id)sharedInstance;
+- (void)uninstallApplication:(id)app;
 - (NSArray *)allApplications;
 - (SBApplication *)applicationWithBundleIdentifier:(NSString *)bid;
 @end
@@ -68,7 +76,8 @@ typedef NS_ENUM(NSInteger, SZState) {
 typedef NS_ENUM(NSInteger, SZPinPurpose) {
     SZPurposeUnlock = 0,
     SZPurposeExtend,
-    SZPurposeAny,       // przytrzymana ikona albo „kod” w Spotlight: kod poziomu otwiera aplikację, kod trybu admina włącza tryb admina
+    SZPurposeAny,       // kod poziomu otwiera aplikację, kod trybu admina włącza tryb admina
+    SZPurposeElevate,   // dwa szybkie stuknięcia ikony: wejście jako opiekun albo admin
 };
 
 static NSDictionary *gConfig;
@@ -81,6 +90,7 @@ static BOOL gBypassLaunch;
 static NSInteger gFailures;
 static CFAbsoluteTime gLockoutUntil;
 static BOOL gAdminMode;                  // tryb admina: wszystko odblokowane, czas się nie liczy
+static CFAbsoluteTime gAdminArmUntil;    // kod admina wpisany na ekranie blokady: po odblokowaniu włącz tryb admina
 static void SZSetAdminMode(BOOL on);
 
 #pragma mark - Konfiguracja i użycie
@@ -109,6 +119,7 @@ static NSDictionary *SZAppRule(NSString *bid) {
 
 static NSInteger SZRequiredLevel(NSString *bid) {
     if (!bid || [bid isEqualToString:@"com.apple.springboard"]) return 0;
+    if ([bid isEqualToString:@"pl.juliankaluga.straznik.app"]) return 0; // aplikacja Strażnik sama pyta o kod admina
     NSInteger def = MAX(0, MIN(3, SZInt(gConfig[@"defaultLevel"], 0)));
     NSDictionary *rule = SZAppRule(bid);
     NSInteger l = rule ? SZInt(rule[@"level"], -1) : -1;
@@ -182,15 +193,9 @@ static void SZSetSession(NSString *bid, NSInteger level) {
     gSessions[bid] = @{ @"level": @(level), @"last": @(CFAbsoluteTimeGetCurrent()) };
 }
 
-// Aplikacje bez kodu używa dziecko: ich czas wlicza się do poziomu 1 (opcja „freeCountsLevel”, domyślnie włączona).
-static NSInteger SZEffectiveLevel(NSInteger req, NSInteger sess) {
-    if (sess > 0) return sess;
-    if (req == 0 && SZBool(gConfig[@"freeCountsLevel"], YES)) return 1;
-    return 0;
-}
-
 static SZBlock SZCheckBlock(NSString *bid, NSInteger sess) {
     if (sess >= 3) return SZBlockNone;
+    if (SZRequiredLevel(bid) == 0) return SZBlockNone; // aplikacje bez kodu nie mają limitów czasu ani godzin
     double now = CFAbsoluteTimeGetCurrent();
     NSDictionary *rule = SZAppRule(bid);
     if (rule) {
@@ -264,6 +269,7 @@ static void SZGoHome(void) {
 - (void)showUnlockFor:(NSString *)bid level:(NSInteger)req launch:(BOOL)launch success:(void (^)(void))success;
 - (void)showBlocked:(SZBlock)block bid:(NSString *)bid session:(NSInteger)sess launch:(BOOL)launch success:(void (^)(void))success;
 - (void)showAnyFor:(NSString *)bid success:(void (^)(void))success;
+- (void)showElevateFor:(NSString *)bid success:(void (^)(void))success;
 @end
 
 @interface SZOverlayWindow : UIWindow
@@ -327,7 +333,7 @@ static void SZHideOverlay(void) {
     _message.textColor = [UIColor colorWithWhite:0.8 alpha:1];
     _message.font = [UIFont systemFontOfSize:15];
     _message.textAlignment = NSTextAlignmentCenter;
-    _message.numberOfLines = 3;
+    _message.numberOfLines = 4;
     _message.adjustsFontSizeToFitWidth = YES;
     [_box addSubview:_message];
 
@@ -372,6 +378,14 @@ static void SZHideOverlay(void) {
     [self resetCommon:bid launch:launch success:success];
     _required = req;
     _purpose = SZPurposeUnlock;
+    _state = SZStatePin;
+    [self render];
+}
+
+- (void)showElevateFor:(NSString *)bid success:(void (^)(void))success {
+    [self resetCommon:bid launch:YES success:success];
+    _required = MAX(2, SZRequiredLevel(bid));
+    _purpose = SZPurposeElevate;
     _state = SZStatePin;
     [self render];
 }
@@ -429,14 +443,17 @@ static void SZHideOverlay(void) {
 - (void)render {
     for (UIView *v in [_actions.subviews copy]) [v removeFromSuperview];
     CGFloat w = _actions.bounds.size.width;
-    _keypad.hidden = (_state != SZStatePin);
-    _dots.hidden = (_state != SZStatePin);
+    _keypad.hidden = (_state == SZStateMinutes);
+    _dots.hidden = (_state == SZStateMinutes);
     [self updateDots];
 
     if (_state == SZStatePin) {
         if (_purpose == SZPurposeUnlock) {
             _title.text = SZAppName(self.bid);
             _message.text = [NSString stringWithFormat:@"Wpisz kod poziomu „%@” lub wyższego.", SZLevelName(gConfig, _required)];
+        } else if (_purpose == SZPurposeElevate) {
+            _title.text = SZAppName(self.bid);
+            _message.text = @"Wejście jako opiekun lub admin. Wpisz swój kod.";
         } else if (_purpose == SZPurposeAny) {
             _title.text = self.bid ? SZAppName(self.bid) : @"Kod";
             _message.text = self.bid ? @"Wpisz kod, żeby otworzyć aplikację, albo kod trybu admina." : @"Wpisz kod trybu admina.";
@@ -446,11 +463,10 @@ static void SZHideOverlay(void) {
         }
         [self actionButton:@"Anuluj" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
     } else if (_state == SZStateBlocked) {
-        _title.text = @"Zablokowane";
-        _message.text = [self blockText];
-        CGFloat half = (w - 10) / 2;
-        [self actionButton:@"Wyjdź" frame:CGRectMake(0, 10, half, 54) sel:@selector(cancelTapped:) tag:0];
-        [self actionButton:@"Dodaj czas" frame:CGRectMake(half + 10, 10, half, 54) sel:@selector(extendTapped:) tag:0];
+        // Od razu klawiatura: opiekun albo admin wpisuje kod i dodaje tyle czasu, ile pozwala mu admin.
+        _title.text = (_block == SZBlockAppHours || _block == SZBlockLevelHours) ? @"Poza godzinami" : @"Czas minął";
+        _message.text = [[self blockText] stringByAppendingString:@" Opiekun lub admin może wpisać kod i dodać czas."];
+        [self actionButton:@"Wyjdź" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
     } else {
         [self renderMinutes];
     }
@@ -524,7 +540,7 @@ static void SZHideOverlay(void) {
 #pragma mark Akcje
 
 - (void)keyTapped:(UIButton *)b {
-    if (_state != SZStatePin) return;
+    if (_state == SZStateMinutes) return;
     NSInteger t = b.tag;
     if (t == 9) { if (_entry.length) [_entry deleteCharactersInRange:NSMakeRange(_entry.length - 1, 1)]; }
     else if (t == 11) { [self submit]; return; }
@@ -567,11 +583,14 @@ static void SZHideOverlay(void) {
         return;
     }
     if (_entry.length < SZ_MIN_PIN) { [self flash:@"Kod ma co najmniej 4 cyfry."]; return; }
+    if (_state == SZStateBlocked) _purpose = SZPurposeExtend; // kod wpisany na ekranie limitu = dodawanie czasu
     BOOL modePin = SZIsAdminModePIN(_entry);
     NSInteger lvl = SZLevelForPIN(_entry);
     [_entry setString:@""];
     [self updateDots];
-    if (modePin && _purpose != SZPurposeExtend) {
+    if (modePin && _purpose == SZPurposeElevate) {
+        lvl = 3; // dwa stuknięcia + kod trybu admina = ta aplikacja jako admin, bez włączania trybu admina
+    } else if (modePin && _purpose != SZPurposeExtend) {
         // Kod trybu admina wpisany w dowolnym polu kodu: włącz tryb admina i otwórz to, co było otwierane.
         gFailures = 0;
         SZSetAdminMode(YES);
@@ -580,6 +599,7 @@ static void SZHideOverlay(void) {
         return;
     }
     if (modePin) lvl = 3;
+    if (_purpose == SZPurposeElevate && lvl > 0 && lvl < 2) { [self flash:@"Potrzebny kod opiekuna lub admina."]; return; }
     if (lvl == 0) {
         gFailures++;
         if (gFailures >= 5) { gLockoutUntil = now + 60; gFailures = 0; [self flash:@"Za dużo prób. Poczekaj minutę."]; }
@@ -592,6 +612,7 @@ static void SZHideOverlay(void) {
         if (!self.bid) { [self flash:@"To nie jest kod trybu admina."]; return; }
         _purpose = SZPurposeUnlock;
     }
+    if (_purpose == SZPurposeElevate) _purpose = SZPurposeUnlock;
 
     if (_purpose == SZPurposeUnlock) {
         if (lvl < _required) { [self flash:@"Ten kod ma za niski poziom."]; return; }
@@ -760,11 +781,40 @@ static NSArray *SZInstalledApps(void) {
         if (!bid.length) continue;
         if ([app respondsToSelector:@selector(tags)] && [[app tags] containsObject:@"hidden"]) continue;
         NSString *name = [app respondsToSelector:@selector(displayName)] ? [app displayName] : nil;
-        [out addObject:@{ @"bid": bid, @"name": name.length ? name : bid }];
+        id proxy = [objc_getClass("LSApplicationProxy") applicationProxyForIdentifier:bid];
+        BOOL user = [proxy respondsToSelector:@selector(applicationType)] && [[proxy applicationType] isEqualToString:@"User"];
+        [out addObject:@{ @"bid": bid, @"name": name.length ? name : bid, @"user": @(user) }];
     }
     gAppsCache = out;
     gAppsCacheTime = now;
+    [out writeToFile:SZ_APPS_PATH atomically:YES]; // lista dla aplikacji Strażnik
     return out;
+}
+
+// Usuwanie aplikacji zleconych w aplikacji Strażnik albo w panelu (tylko aplikacje użytkownika, każda raz).
+static void SZProcessUninstalls(void) {
+    NSDictionary *todo = gConfig[@"uninstall"];
+    if (![todo isKindOfClass:[NSDictionary class]] || todo.count == 0) return;
+    NSMutableDictionary *done = [[NSDictionary dictionaryWithContentsOfFile:SZ_DONE_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
+    BOOL changed = NO;
+    for (NSString *bid in todo) {
+        double ts = [todo[bid] respondsToSelector:@selector(doubleValue)] ? [todo[bid] doubleValue] : 0;
+        if ([done[bid] doubleValue] >= ts) continue;
+        done[bid] = @(ts);
+        changed = YES;
+        id proxy = [objc_getClass("LSApplicationProxy") applicationProxyForIdentifier:bid];
+        if (![proxy respondsToSelector:@selector(applicationType)] || ![[proxy applicationType] isEqualToString:@"User"]) continue;
+        id ctl = [%c(SBApplicationController) sharedInstance];
+        SBApplication *app = [ctl applicationWithBundleIdentifier:bid];
+        if (app && [ctl respondsToSelector:@selector(uninstallApplication:)]) {
+            [ctl uninstallApplication:app];
+        } else {
+            id ws = [objc_getClass("LSApplicationWorkspace") defaultWorkspace];
+            if ([ws respondsToSelector:@selector(uninstallApplication:withOptions:)]) [ws uninstallApplication:bid withOptions:nil];
+        }
+        gAppsCache = nil;
+    }
+    if (changed) [done writeToFile:SZ_DONE_PATH atomically:YES];
 }
 
 static void SZWriteStatus(NSString *error) {
@@ -832,7 +882,7 @@ static void SZSync(void) {
             if ([cfg isKindOfClass:[NSDictionary class]] && [cfg[@"pins"][@"3"] length] > 0) {
                 NSMutableDictionary *m = [cfg mutableCopy];
                 m[@"rev"] = @(SZInt(r[@"rev"], SZInt(cfg[@"rev"], 0)));
-                if ([m writeToFile:SZ_CONFIG_PATH atomically:YES]) gConfig = m;
+                if ([m writeToFile:SZ_CONFIG_PATH atomically:YES]) { gConfig = m; SZProcessUninstalls(); }
             }
             SZWriteStatus(nil);
         });
@@ -913,8 +963,8 @@ static void SZTick(void) {
     SZEnsureDay();
     id lsm = [%c(SBLockScreenManager) sharedInstance];
     BOOL locked = [lsm respondsToSelector:@selector(isUILocked)] && [lsm isUILocked];
-    // Bateria: przy zablokowanym ekranie synchronizacja co 10 minut, przy odblokowanym co minutę.
-    if (now - gLastSync > (locked ? 600 : 60)) SZSync();
+    // Pobieranie ustawień z panelu co 10 minut (zmiany zrobione na iPadzie wysyłają się od razu).
+    if (now - gLastSync > SZ_SYNC_INTERVAL) SZSync();
     if (!SZEnabled()) {
         SZHideOverlay();
         if (gAdminMode) SZSetAdminMode(NO);
@@ -925,9 +975,14 @@ static void SZTick(void) {
         // Ekran zablokowany: nic nie liczymy, odblokowania wygasają, tryb admina się kończy (chyba że admin wyłączył tę opcję).
         [gSessions removeAllObjects];
         SZHideOverlay();
-        if (gAdminMode && SZBool(gConfig[@"adminExitOnLock"], YES)) SZSetAdminMode(NO);
+        if (gAdminMode && gAdminArmUntil < now && SZBool(gConfig[@"adminExitOnLock"], YES)) SZSetAdminMode(NO);
         if (gUsageDirty) SZSaveUsage();
         return;
+    }
+    if (gAdminArmUntil > 0) {
+        // iPad odblokowano kodem admina: włącz tryb admina.
+        if (gAdminArmUntil >= now && !gAdminMode) SZSetAdminMode(YES);
+        gAdminArmUntil = 0;
     }
     if (gAdminMode) {
         SZHideOverlay();
@@ -957,11 +1012,15 @@ static void SZTick(void) {
 
     NSInteger req = SZRequiredLevel(bid);
     NSInteger sess = SZSessionLevel(bid, bid);
-    if (req > 0 && sess < req) {
+    if (req == 0) {
+        // Aplikacje bez kodu: bez limitów i bez liczenia czasu.
+        if (gUsageDirty && now - gLastSave > 15) SZSaveUsage();
+        return;
+    }
+    if (sess < req) {
         SZPresent(^(SZPadController *pad) { [pad showUnlockFor:bid level:req launch:NO success:nil]; });
         return;
     }
-    sess = SZEffectiveLevel(req, sess);
     SZBlock block = SZCheckBlock(bid, sess);
     if (block != SZBlockNone) {
         SZPresent(^(SZPadController *pad) { [pad showBlocked:block bid:bid session:sess launch:NO success:nil]; });
@@ -981,32 +1040,60 @@ static void SZTick(void) {
 static void SZReload(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, NSDictionary *info) {
     dispatch_async(dispatch_get_main_queue(), ^{
         SZLoadConfig();
-        gLastSync = CFAbsoluteTimeGetCurrent() - 57; // wyślij zmianę z Ustawień za ok. 3 s
+        gLastSync = CFAbsoluteTimeGetCurrent() - (SZ_SYNC_INTERVAL - 3); // wyślij zmianę z iPada za ok. 3 s
+        SZProcessUninstalls();
     });
 }
 
 #pragma mark - Hooki
 
-// Prośba o kod zaraz po stuknięciu ikony, zanim aplikacja się otworzy.
+// Zwykłe otwarcie: kod, gdy aplikacja go wymaga, albo ekran limitu z klawiaturą.
+static void SZNormalLaunch(NSString *bid, void (^go)(void)) {
+    NSInteger req = SZRequiredLevel(bid);
+    NSInteger sess = SZSessionLevel(bid, nil);
+    if (req > 0 && sess < req) {
+        SZPresent(^(SZPadController *pad) { [pad showUnlockFor:bid level:req launch:YES success:go]; });
+        return;
+    }
+    if (req > 0) {
+        SZBlock block = SZCheckBlock(bid, sess);
+        if (block != SZBlockNone) {
+            SZPresent(^(SZPadController *pad) { [pad showBlocked:block bid:bid session:sess launch:YES success:go]; });
+            return;
+        }
+    }
+    go();
+}
+
+static NSString *gTapBid;
+static CFAbsoluteTime gTapTime;
+static NSUInteger gTapToken;
+#define SZ_DOUBLE_TAP 0.3
+
+// Stuknięcie ikony czeka 0,3 s: drugie stuknięcie w tym czasie = wejście jako opiekun albo admin.
 static BOOL SZInterceptLaunch(SBApplicationIcon *icon, void (^launch)(void)) {
     if (gBypassLaunch || gAdminMode || !SZEnabled()) return NO;
     NSString *bid = [icon respondsToSelector:@selector(applicationBundleID)] ? [icon applicationBundleID] : nil;
     if (!bid) return NO;
     SZEnsureDay();
-    NSInteger req = SZRequiredLevel(bid);
-    NSInteger sess = SZSessionLevel(bid, nil);
     void (^go)(void) = ^{ gBypassLaunch = YES; launch(); gBypassLaunch = NO; };
-    if (req > 0 && sess < req) {
-        SZPresent(^(SZPadController *pad) { [pad showUnlockFor:bid level:req launch:YES success:go]; });
+    double now = CFAbsoluteTimeGetCurrent();
+    if (gTapBid && [gTapBid isEqualToString:bid] && now - gTapTime < SZ_DOUBLE_TAP) {
+        gTapToken++;
+        gTapBid = nil;
+        SZPresent(^(SZPadController *pad) { [pad showElevateFor:bid success:go]; });
         return YES;
     }
-    NSInteger eff = SZEffectiveLevel(req, sess);
-    SZBlock block = SZCheckBlock(bid, eff);
-    if (block != SZBlockNone) {
-        SZPresent(^(SZPadController *pad) { [pad showBlocked:block bid:bid session:eff launch:YES success:go]; });
-        return YES;
-    }
-    return NO;
+    gTapBid = bid;
+    gTapTime = now;
+    NSUInteger token = ++gTapToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SZ_DOUBLE_TAP * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token != gTapToken) return;
+        gTapBid = nil;
+        if (gAdminMode || !SZEnabled()) { go(); return; }
+        SZNormalLaunch(bid, go);
+    });
+    return YES;
 }
 
 static BOOL SZDeleteBlocked(SBIcon *icon) {
@@ -1043,37 +1130,32 @@ static BOOL SZDeleteBlocked(SBIcon *icon) {
 
 %end
 
-// Przytrzymanie ikony poza trybem admina: zamiast trybu edycji pojawia się pole kodu.
+// Przytrzymanie ikony poza trybem admina nic nie robi: przestawianie i usuwanie aplikacji tylko w trybie admina.
 %hook SBIconController
 
 - (void)iconHandleLongPress:(SBIconView *)iconView {
-    if (gAdminMode || !SZEnabled() || SZOverlayVisible()) { %orig; return; }
-    id icon = [iconView respondsToSelector:@selector(icon)] ? [iconView icon] : nil;
-    NSString *bid = [icon respondsToSelector:@selector(applicationBundleID)] ? [icon applicationBundleID] : nil;
-    __unsafe_unretained id weakIcon = icon;
-    void (^go)(void) = nil;
-    if (bid && [icon respondsToSelector:@selector(launchFromLocation:context:)]) {
-        go = ^{ gBypassLaunch = YES; [weakIcon launchFromLocation:0 context:nil]; gBypassLaunch = NO; };
-    } else if (bid && [icon respondsToSelector:@selector(launchFromLocation:)]) {
-        go = ^{ gBypassLaunch = YES; [weakIcon launchFromLocation:0]; gBypassLaunch = NO; };
-    }
-    SZEnsureDay();
-    SZPresent(^(SZPadController *pad) { [pad showAnyFor:(go ? bid : nil) success:go]; });
+    if (gAdminMode || !SZEnabled()) { %orig; return; }
 }
 
 %end
 
-// „kod” albo „code” wpisane w wyszukiwarce Spotlight otwiera pole kodu trybu admina.
-static void SZSearchTextChanged(NSNotification *n) {
-    UITextField *f = n.object;
-    if (![f isKindOfClass:[UITextField class]] || gAdminMode || !SZEnabled()) return;
-    NSString *t = [[f.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
-    if (!([t isEqualToString:@"kod"] || [t isEqualToString:@"code"])) return;
-    f.text = @"";
-    [f sendActionsForControlEvents:UIControlEventEditingChanged];
-    [f resignFirstResponder];
-    SZPresent(^(SZPadController *pad) { [pad showAnyFor:nil success:nil]; });
+// Kod admina wpisany zamiast zwykłego kodu iPada odblokowuje iPada w trybie admina.
+%hook SBLockScreenManager
+
+- (BOOL)attemptUnlockWithPasscode:(NSString *)passcode {
+    if (SZEnabled() && [passcode isKindOfClass:[NSString class]] && passcode.length && SZIsAdminModePIN(passcode)) {
+        NSString *real = SZLoadDevicePasscode(passcode);
+        if (real) {
+            gAdminArmUntil = CFAbsoluteTimeGetCurrent() + 15;
+            BOOL ok = %orig(real);
+            if (!ok) gAdminArmUntil = 0;
+            return ok;
+        }
+    }
+    return %orig;
 }
+
+%end
 
 @interface SZTimerTarget : NSObject
 @end
@@ -1091,8 +1173,7 @@ static SZTimerTarget *gTimerTarget;
     SZLoadConfig();
     SZEnsureDay();
     SZWriteState();
-    [[NSNotificationCenter defaultCenter] addObserverForName:UITextFieldTextDidChangeNotification object:nil queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification *n) { SZSearchTextChanged(n); }];
+    SZProcessUninstalls();
     if (!gTimerTarget) {
         gTimerTarget = [SZTimerTarget new];
         NSTimer *t = [NSTimer timerWithTimeInterval:0.5 target:gTimerTarget selector:@selector(fire:) userInfo:nil repeats:YES];

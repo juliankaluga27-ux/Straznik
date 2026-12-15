@@ -11,5 +11,5 @@ Straznik_FRAMEWORKS = UIKit QuartzCore Security
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += prefs
+SUBPROJECTS += prefs app
 include $(THEOS_MAKE_PATH)/aggregate.mk

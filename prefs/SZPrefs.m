@@ -288,7 +288,7 @@ static void SZNewPIN(UIViewController *vc, NSInteger level, void (^done)(NSStrin
             [a addObject:[self button:title action:@selector(changePin:) props:@{@"szLevel": @(l)}]];
         }
         BOOL modeSet = [SZCfg()[@"pins"][@"mode"] length] > 0;
-        [a addObject:[self group:@"Tryb admina" footer:@"Kod trybu admina wpisany w dowolnym polu kodu (też po przytrzymaniu ikony albo po wpisaniu „kod” w Spotlight) włącza tryb admina: wszystko jest odblokowane, można usuwać aplikacje, a czas się nie liczy. U góry ekranu widać wtedy przycisk ADMIN – stuknięcie go kończy tryb. Bez osobnego kodu działa kod poziomu 3."]];
+        [a addObject:[self group:@"Tryb admina" footer:@"Kod trybu admina wpisany na ekranie blokady zamiast zwykłego kodu iPada (wymaga zapisania kodu iPada w aplikacji Strażnik) albo w dowolnym polu kodu włącza tryb admina: wszystko jest odblokowane, można usuwać aplikacje i wchodzić do Cydii, a czas się nie liczy. U góry ekranu widać wtedy przycisk ADMIN – stuknięcie go kończy tryb. Bez osobnego kodu działa kod poziomu 3."]];
         [a addObject:[self button:modeSet ? @"Kod trybu admina — zmień" : @"Kod trybu admina — ustaw" action:@selector(changePin:) props:@{@"szLevel": @4}]];
         [a addObject:[self group:nil footer:nil]];
         for (NSInteger l = 1; l <= 4; l++) {
@@ -594,13 +594,12 @@ static NSString *SZRuleSummary(NSString *bid) {
             return _specifiers;
         }
 
-        [a addObject:[self group:@"Ogólne" footer:@"„Odblokowanie ważne po wyjściu” to ile minut po wyjściu z aplikacji można do niej wrócić bez ponownego kodu. Zablokowanie ekranu zawsze kasuje odblokowania.\n\nAplikacje bez kodu używa dziecko, więc ich czas liczy się do łącznego limitu poziomu 1. Aplikacja z wyłączonym „Liczy się do limitu poziomu” działa także po wyczerpaniu tego limitu."]];
+        [a addObject:[self group:@"Ogólne" footer:@"„Odblokowanie ważne po wyjściu” to ile minut po wyjściu z aplikacji można do niej wrócić bez ponownego kodu. Zablokowanie ekranu zawsze kasuje odblokowania.\n\nAplikacje bez kodu nie mają limitów czasu. Aplikacja z wyłączonym „Liczy się do limitu poziomu” działa także po wyczerpaniu łącznego limitu poziomu. Więcej ustawień jest w aplikacji Strażnik."]];
         [a addObject:[self toggle:@"Włączony" path:@[@"enabled"] def:YES]];
         [a addObject:[self link:@"Kody dostępu" to:[SZPinsController class] props:@{}]];
         [a addObject:[self choice:@"Domyślny poziom aplikacji" path:@[@"defaultLevel"] values:SZLevelValues() titles:SZLevelTitles() def:@0]];
         [a addObject:[self text:@"Odblokowanie ważne po wyjściu (min)" path:@[@"grace"] placeholder:@"1" numeric:YES]];
         [a addObject:[self toggle:@"Usuwanie aplikacji tylko w trybie admina" path:@[@"childNoDelete"] def:YES]];
-        [a addObject:[self toggle:@"Aplikacje bez kodu liczą się do limitu poziomu 1" path:@[@"freeCountsLevel"] def:YES]];
         [a addObject:[self toggle:@"Zablokowanie ekranu kończy tryb admina" path:@[@"adminExitOnLock"] def:YES]];
 
         [a addObject:[self group:@"Poziomy uprawnień" footer:@"3 · Admin ma zawsze wszystkie uprawnienia, nie ma limitów i może dodać dowolny czas."]];

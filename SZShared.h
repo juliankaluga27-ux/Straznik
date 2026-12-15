@@ -1,6 +1,8 @@
 // Strażnik – wspólne definicje dla tweaka (SpringBoard) i panelu w Ustawieniach.
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <CommonCrypto/CommonCryptor.h>
+#import <Security/Security.h>
 
 #define SZ_CONFIG_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.plist"
 #define SZ_USAGE_PATH  @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.usage.plist"
@@ -117,7 +119,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.2.0"
+#define SZ_VERSION            @"1.3.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"
@@ -146,4 +148,56 @@ static inline id SZNormalize(id v) {
 static inline NSString *SZFormatDeviceCode(NSString *code) {
     if (code.length != 8) return code ?: @"";
     return [NSString stringWithFormat:@"%@-%@", [code substringToIndex:4], [code substringFromIndex:4]];
+}
+
+#define SZ_DEVICE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.device.plist"
+#define SZ_APPS_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.apps.plist"
+#define SZ_DONE_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.done.plist"
+#define SZ_SYNC_INTERVAL      600   // pobieranie ustawień z panelu co 10 minut
+
+#pragma mark - Kod blokady iPada dla trybu admina
+// Kod blokady iPada jest zaszyfrowany kluczem z kodu trybu admina. Bez kodu admina nie da się go odczytać.
+// Ten plik nigdy nie trafia na serwer.
+
+static inline NSData *SZKeyForAdminPIN(NSString *adminPin) {
+    NSData *d = [[@"straznik-dev-v1:" stringByAppendingString:adminPin ?: @""] dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char out[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(d.bytes, (CC_LONG)d.length, out);
+    return [NSData dataWithBytes:out length:kCCKeySizeAES256];
+}
+
+static inline NSData *SZAES(CCOperation op, NSData *data, NSData *key, NSData *iv) {
+    size_t outLen = 0;
+    NSMutableData *out = [NSMutableData dataWithLength:data.length + kCCBlockSizeAES128];
+    CCCryptorStatus st = CCCrypt(op, kCCAlgorithmAES128, kCCOptionPKCS7Padding, key.bytes, key.length, iv.bytes,
+                                 data.bytes, data.length, out.mutableBytes, out.length, &outLen);
+    if (st != kCCSuccess) return nil;
+    out.length = outLen;
+    return out;
+}
+
+static inline NSString *SZDevicePassHash(NSString *pass) {
+    return SZHashPIN([@"dev:" stringByAppendingString:pass ?: @""]);
+}
+
+// Zapisuje kod iPada zaszyfrowany kodem trybu admina (adminPinHash = skrót tego kodu, do sprawdzania ważności).
+static inline BOOL SZStoreDevicePasscode(NSString *passcode, NSString *adminPin, NSString *adminPinHash) {
+    if (passcode.length == 0 || adminPin.length == 0) return NO;
+    uint8_t ivb[kCCBlockSizeAES128];
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(ivb), ivb) != 0) arc4random_buf(ivb, sizeof(ivb));
+    NSData *iv = [NSData dataWithBytes:ivb length:sizeof(ivb)];
+    NSData *enc = SZAES(kCCEncrypt, [passcode dataUsingEncoding:NSUTF8StringEncoding], SZKeyForAdminPIN(adminPin), iv);
+    if (!enc) return NO;
+    NSDictionary *d = @{ @"blob": enc, @"iv": iv, @"check": SZDevicePassHash(passcode), @"admin": adminPinHash ?: @"" };
+    return [d writeToFile:SZ_DEVICE_PATH atomically:YES];
+}
+
+static inline NSString *SZLoadDevicePasscode(NSString *adminPin) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:SZ_DEVICE_PATH];
+    NSData *blob = d[@"blob"], *iv = d[@"iv"];
+    if (![blob isKindOfClass:[NSData class]] || ![iv isKindOfClass:[NSData class]]) return nil;
+    NSData *dec = SZAES(kCCDecrypt, blob, SZKeyForAdminPIN(adminPin), iv);
+    NSString *pass = dec ? [[NSString alloc] initWithData:dec encoding:NSUTF8StringEncoding] : nil;
+    if (!pass || ![SZDevicePassHash(pass) isEqualToString:d[@"check"]]) return nil;
+    return pass;
 }
