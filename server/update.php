@@ -314,7 +314,9 @@ if (!is_array($req)) sza_out(400, ['ok' => false, 'error' => 'Niepoprawny JSON.'
 // Własne sprawdzenie sesji (niezależne od lib.php, żeby agent działał nawet przy zepsutej wersji panelu).
 $cfg = sza_config();
 try {
-    $pdo = new PDO('mysql:host=' . ($cfg['db_host'] ?? '') . ';dbname=' . ($cfg['db_name'] ?? '') . ';charset=utf8mb4', $cfg['db_user'] ?? '', $cfg['db_pass'] ?? '',
+    $h = trim((string)($cfg['db_host'] ?? 'localhost')); $pt = (string)($cfg['db_port'] ?? '');
+    if (preg_match('/^(.+):(\d+)$/', $h, $mm)) { $h = $mm[1]; if ($pt === '') $pt = $mm[2]; }
+    $pdo = new PDO('mysql:host=' . $h . ($pt !== '' ? ';port=' . (int)$pt : '') . ';dbname=' . ($cfg['db_name'] ?? '') . ';charset=utf8mb4', $cfg['db_user'] ?? '', $cfg['db_pass'] ?? '',
                    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $tok = (string)($_COOKIE['sz_session'] ?? '');
     $st = $pdo->prepare('SELECT user_id FROM sz_sessions WHERE token_hash = ? AND expires_at > ?');

@@ -1,7 +1,8 @@
 <?php
 // Skopiuj ten plik jako config.php i wpisz dane bazy MySQL z panelu hostingu.
 return [
-    'db_host' => 'localhost',
+    'db_host' => 'localhost',          // sam host, bez portu
+    // 'db_port' => 3306,               // tylko gdy hosting podaje inny port niż 3306
     'db_name' => 'nazwa_bazy',
     'db_user' => 'uzytkownik_bazy',
     'db_pass' => 'haslo_bazy',

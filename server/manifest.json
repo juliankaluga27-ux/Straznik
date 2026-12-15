@@ -1,19 +1,18 @@
 {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "date": "2026-12-15",
   "minPhp": "7.0",
   "changes": [
-    "Agent aktualizacji panelu (update.php)",
-    "Strona diagnostyczna check.php",
-    "Czytelne błędy serwera i config.php"
+    "Port bazy: obsługa 'db_port' i zapisu host:port",
+    "Lepsze podpowiedzi w check.php przy błędzie połączenia z bazą"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
     "INSTRUKCJA.txt": "b36caee1a67ff05600b807ce1ae1c83256aaa20bebb67e04ecd84f342e5e3a99",
     "api.php": "957479ef7fd35a5d911824ad58b5d3e1eaa525181fc33968d79256e84695b745",
-    "check.php": "98f78ead2b8486a5ec761a2dbce4efb93e44e72924828757fc5c94061f6fec6e",
-    "config.example.php": "de09ffcdeed7889238191b1c9faa3dd6687ebfcf3c77efb069d02467bceb4ef1",
+    "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
+    "config.example.php": "743dc0c88988404cbb30434038cbeac93d0161aeb3bc75e2577d1945c58dfddb",
     "index.html": "302f5163e8d3222f1c82b92dcb9e2185e09e78ba61728837cdae636199488bcc",
-    "lib.php": "46930d024d7c37fadaf91818eef8d9c830c1c1f2db65a28063262009da16696b"
+    "lib.php": "4ace68a255638f87b2b7f0060f98c39267efb409e516a593a226402e68f55603"
   }
 }

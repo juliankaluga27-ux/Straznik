@@ -33,7 +33,9 @@ if (is_file(dirname(__FILE__) . '/config.php') && extension_loaded('pdo_mysql'))
         $dbInfo = 'config.php nie zwraca ustawień – sprawdź, czy zaczyna się od <?php i zawiera "return [ ... ];"';
     } else {
         try {
-            $pdo = new PDO('mysql:host=' . $c['db_host'] . ';dbname=' . $c['db_name'] . ';charset=utf8mb4', $c['db_user'], $c['db_pass'],
+            $h = trim((string)$c['db_host']); $pt = isset($c['db_port']) ? (string)$c['db_port'] : '';
+            if (preg_match('/^(.+):(\d+)$/', $h, $mm)) { $h = $mm[1]; if ($pt === '') $pt = $mm[2]; }
+            $pdo = new PDO('mysql:host=' . $h . ($pt !== '' ? ';port=' . (int)$pt : '') . ';dbname=' . $c['db_name'] . ';charset=utf8mb4', $c['db_user'], $c['db_pass'],
                            array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
             $ver = $pdo->query('SELECT VERSION()')->fetchColumn();
             $dbOk = true;
@@ -48,7 +50,7 @@ if (is_file(dirname(__FILE__) . '/config.php') && extension_loaded('pdo_mysql'))
             $msg = $e->getMessage();
             if (stripos($msg, 'Access denied') !== false) $hint = 'zły użytkownik lub hasło bazy w config.php';
             elseif (stripos($msg, 'Unknown database') !== false) $hint = 'zła nazwa bazy w config.php';
-            elseif (stripos($msg, 'getaddrinfo') !== false || stripos($msg, 'connect') !== false) $hint = 'zły host bazy w config.php (często „localhost”)';
+            elseif (stripos($msg, 'getaddrinfo') !== false || stripos($msg, 'connect') !== false) $hint = 'nie można połączyć się z serwerem bazy – sprawdź host (często „localhost”) i port (zwykle 3306, wpisz go jako \'db_port\' => 3306 tylko gdy hosting podaje inny)';
             else $hint = 'sprawdź dane w config.php';
             $dbInfo = 'błąd: ' . $hint . ' (' . htmlspecialchars($msg) . ')';
         }

@@ -32,12 +32,20 @@ function sz_out(int $code, array $data) {
 
 function sz_fail(int $code, string $msg) { sz_out($code, ['ok' => false, 'error' => $msg]); }
 
+// Host może mieć dopisany port ("host:3307") albo port w osobnym 'db_port'. Domyślnie 3306.
+function sz_dsn(array $c): string {
+    $host = trim((string)($c['db_host'] ?? 'localhost'));
+    $port = (string)($c['db_port'] ?? '');
+    if (preg_match('/^(.+):(\d+)$/', $host, $m)) { $host = $m[1]; if ($port === '') $port = $m[2]; }
+    return 'mysql:host=' . $host . ($port !== '' ? ';port=' . (int)$port : '') . ';dbname=' . ($c['db_name'] ?? '') . ';charset=utf8mb4';
+}
+
 function sz_db(): PDO {
     static $pdo = null;
     if ($pdo) return $pdo;
     $c = sz_config();
     try {
-        $pdo = new PDO('mysql:host=' . $c['db_host'] . ';dbname=' . $c['db_name'] . ';charset=utf8mb4', $c['db_user'], $c['db_pass'], [
+        $pdo = new PDO(sz_dsn($c), $c['db_user'], $c['db_pass'], [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
