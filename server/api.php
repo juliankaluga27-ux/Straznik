@@ -2,6 +2,20 @@
 // Strażnik – API zdalnego panelu (MySQL). iPad synchronizuje się akcją "sync", przeglądarka używa konta i sesji w ciasteczku.
 declare(strict_types=1);
 define('SZ_API', 1);
+
+// Ostrzeżenia PHP nie mogą zepsuć odpowiedzi JSON; błąd krytyczny też wraca jako JSON z opisem.
+ini_set('display_errors', '0');
+ob_start();
+register_shutdown_function(function () {
+    $e = error_get_last();
+    if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        while (ob_get_level()) ob_end_clean();
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'Błąd PHP na serwerze: ' . $e['message'] . ' (' . basename($e['file']) . ', linia ' . $e['line'] . '). Otwórz check.php.'], JSON_UNESCAPED_UNICODE);
+    }
+});
+
 require __DIR__ . '/lib.php';
 
 header('Content-Type: application/json; charset=utf-8');

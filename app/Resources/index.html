@@ -114,7 +114,17 @@
     }
     return fetch(API, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Straznik' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'Serwer zwrócił błąd (' + r.status + ').' }; }).then(function (j) { j._status = r.status; return j; }); })
+      .then(function (r) {
+        return r.text().then(function (t) {
+          var j;
+          try { j = JSON.parse(t); } catch (e) {
+            // Serwer odesłał coś innego niż dane panelu (np. błąd PHP albo stronę hostingu) – pokaż początek odpowiedzi.
+            var plain = t.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            j = { ok: false, error: 'Serwer nie odesłał danych panelu (kod ' + r.status + '). Otwórz w przeglądarce check.php w tym samym folderze. Odpowiedź serwera: ' + (plain.slice(0, 200) || '(pusta)') };
+          }
+          j._status = r.status; return j;
+        });
+      })
       .catch(function () { return { ok: false, error: 'Brak połączenia z serwerem.' }; });
   }
   function int(v, d) { var n = parseInt(v, 10); return isNaN(n) ? d : n; }

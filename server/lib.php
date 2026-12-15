@@ -20,6 +20,7 @@ function sz_config(): array {
 }
 
 function sz_out(int $code, array $data) {
+    while (ob_get_level()) ob_end_clean(); // wyrzuć ewentualne ostrzeżenia PHP sprzed odpowiedzi
     http_response_code($code);
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
