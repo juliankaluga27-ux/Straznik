@@ -14,7 +14,11 @@ function sz_config(): array {
     if ($cfg === null) {
         $file = __DIR__ . '/config.php';
         if (!is_file($file)) sz_fail(500, 'Brak pliku config.php. Skopiuj config.example.php jako config.php i wpisz dane bazy.');
-        $cfg = require $file;
+        try { $cfg = require $file; }
+        catch (ParseError $e) {
+            sz_fail(500, 'Błąd w config.php (linia ' . $e->getLine() . '): brakuje linii „return [” albo apostrofy są krzywe. Wklej ponownie wzór z config.example.php i wpisz swoje dane.');
+        }
+        if (!is_array($cfg)) sz_fail(500, 'config.php nie zwraca ustawień. Wklej ponownie wzór z config.example.php.');
     }
     return $cfg;
 }

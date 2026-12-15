@@ -4,7 +4,7 @@ STRAŻNIK – ZDALNY PANEL (multiplicatingkid.pl/guarder)
    Zapisz: nazwę bazy, nazwę użytkownika, hasło i host (zwykle "localhost").
 2. Skopiuj plik config.example.php jako config.php i wpisz w nim te dane.
 3. Wgraj przez FTP lub menedżer plików do katalogu /guarder na serwerze:
-   index.html, api.php, lib.php, config.php, check.php, .htaccess
+   index.html, api.php, lib.php, config.php, check.php, update.php, .htaccess
    (plik .htaccess jest ukryty – włącz pokazywanie ukrytych plików).
 4. Otwórz https://multiplicatingkid.pl/guarder i załóż konto (e-mail i hasło).
    Tabele w bazie utworzą się same.
@@ -13,6 +13,15 @@ STRAŻNIK – ZDALNY PANEL (multiplicatingkid.pl/guarder)
 6. Na iPadzie zainstaluj Strażnika 1.1.0. Potem otwórz Ustawienia → Strażnik
    i włącz „Zdalny panel”. Odczytaj kod urządzenia (np. ABCD-2345).
 7. W panelu: Moje iPady → Dodaj iPada → wpisz kod urządzenia i kod admina z iPada.
+
+AKTUALIZACJE PANELU
+Plik update.php to agent aktualizacji. Sam pobiera nowe wersje panelu z GitHuba
+(repo juliankaluga27-ux/Straznik, katalog server/), najwyżej co 6 godzin.
+Przed podmianą sprawdza sumy kontrolne i robi kopię w folderze backups/,
+a po podmianie testuje panel – gdy coś nie działa, przywraca poprzednią wersję.
+Stan, ręczna aktualizacja i przywracanie: panel → Konto → Aktualizacje panelu.
+Nigdy nie zmienia config.php. Sam update.php podmieniasz ręcznie, gdy przyjdzie duża zmiana.
+Folder musi mieć prawo zapisu (zwykle ma).
 
 Gdy coś nie działa: otwórz https://multiplicatingkid.pl/guarder/check.php
 – strona pokaże, czego brakuje (wersja PHP, rozszerzenia, pliki, połączenie z bazą).

@@ -24,8 +24,12 @@ foreach ($files as $f) {
 
 $dbOk = false; $dbInfo = 'pominięto (brak config.php lub PDO)';
 if (is_file(dirname(__FILE__) . '/config.php') && extension_loaded('pdo_mysql')) {
-    $c = include dirname(__FILE__) . '/config.php';
-    if (!is_array($c)) {
+    $c = null; $cfgErr = '';
+    try { $c = include dirname(__FILE__) . '/config.php'; }
+    catch (ParseError $e) { $cfgErr = 'linia ' . $e->getLine() . ': ' . $e->getMessage(); }
+    if ($cfgErr !== '') {
+        $dbInfo = 'błąd w config.php (' . htmlspecialchars($cfgErr) . '). Najczęściej brakuje linii „return [” albo apostrofy są krzywe (‘ ’ zamiast \'). Wklej ponownie wzór z config.example.php i wpisz swoje dane.';
+    } elseif (!is_array($c)) {
         $dbInfo = 'config.php nie zwraca ustawień – sprawdź, czy zaczyna się od <?php i zawiera "return [ ... ];"';
     } else {
         try {

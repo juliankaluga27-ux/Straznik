@@ -232,6 +232,7 @@
       '<label class="row"><span>Nowe hasło (min. 8 znaków)</span><input id="newp" type="password" autocomplete="new-password"></label>' +
       '<label class="row"><span>Powtórz nowe hasło</span><input id="newp2" type="password" autocomplete="new-password"></label>' +
       '<p class="err" id="accErr"></p><button class="primary" id="chBtn">Zmień hasło</button></div>' +
+      '<div class="card"><h2>Aktualizacje panelu</h2><div id="updBox" class="muted">Sprawdzam…</div></div>' +
       '<div class="card"><button id="devBtn">Moje iPady</button> <button id="outBtn">Wyloguj</button> <button class="danger" id="outAllBtn">Wyloguj wszędzie</button></div>';
     $('chBtn').onclick = function () {
       if ($('newp').value !== $('newp2').value) { $('accErr').textContent = 'Nowe hasła się różnią.'; return; }
@@ -242,8 +243,55 @@
       });
     };
     $('devBtn').onclick = showDevices;
+    updatesCard();
     $('outBtn').onclick = function () { call({ action: 'logout' }).then(start); };
     $('outAllBtn').onclick = function () { if (confirm('Wylogować ze wszystkich przeglądarek?')) call({ action: 'logout_all' }).then(start); };
+  }
+
+  // Agent aktualizacji (update.php): stan, sprawdzanie, aktualizacja, przywracanie.
+  function agent(body) {
+    return fetch('update.php', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Straznik' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.text().then(function (t) { try { return JSON.parse(t); } catch (e) { return { ok: false, error: r.status === 404 ? 'Brak pliku update.php na serwerze.' : 'Agent nie odpowiada poprawnie (kod ' + r.status + ').' }; } }); })
+      .catch(function () { return { ok: false, error: 'Brak połączenia z serwerem.' }; });
+  }
+  var RESULTS = { updated: 'zaktualizowano', rolled_back: 'wycofano po nieudanym teście', failed: 'nie udało się', rollback: 'przywrócono ręcznie', skipped: 'pominięto' };
+  function updatesCard(action, extra) {
+    var box = $('updBox'); if (!box) return;
+    box.innerHTML = action ? 'Pracuję… to może potrwać do minuty.' : 'Sprawdzam…';
+    var body = { action: action || 'status' }; if (extra) for (var k in extra) body[k] = extra[k];
+    agent(body).then(function (r) {
+      if (action && action !== 'status') {
+        if (!r.ok) toast(r.error || 'Nie udało się.'); else toast(r.msg || 'Gotowe.');
+        if (action === 'update' && r.ok && r.updated) { setTimeout(function () { location.reload(); }, 1200); return; }
+        return updatesCard();
+      }
+      if (!r.ok) { box.innerHTML = '<span class="err">' + esc(r.error) + '</span>'; return; }
+      var L = r.latest, h = '';
+      h += '<p>Zainstalowana wersja: <b>' + esc(r.installed === '0' ? 'nieznana (pierwsza instalacja)' : r.installed) + '</b>' +
+           (L ? ' · najnowsza: <b>' + esc(L.version) + '</b>' : '') + '</p>';
+      if (r.available) {
+        h += '<p class="ok"><b>Jest nowa wersja.</b></p>';
+        if (L.changes && L.changes.length) h += '<ul>' + L.changes.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>';
+      } else if (L) h += '<p class="ok">Panel jest aktualny.</p>';
+      h += '<p class="muted">Automatyczne aktualizacje: ' + (r.auto ? 'włączone (sprawdzanie co ' + r.hours + ' h)' : 'wyłączone w config.php') +
+           '. Ostatnie sprawdzenie: ' + (r.lastCheck ? new Date(r.lastCheck * 1000).toLocaleString('pl-PL') : 'jeszcze nie było') + '.' +
+           ' Przed każdą aktualizacją robiona jest kopia, a po niej test – gdy test się nie uda, wraca poprzednia wersja.</p>';
+      if (r.bad && r.bad.length) h += '<p class="err">Wstrzymane wersje (nie przeszły testu): ' + esc(r.bad.join(', ')) + '</p>';
+      h += '<p><button id="updCheck">Sprawdź teraz</button> ' + (r.available ? '<button class="primary" id="updGo">Aktualizuj</button> ' : '') +
+           (r.backups ? '<button class="danger" id="updBack">Przywróć poprzednią wersję</button>' : '') + '</p>';
+      if (r.history && r.history.length) {
+        h += '<h3>Historia</h3>' + r.history.map(function (x) {
+          return '<div class="muted">' + new Date(x.at * 1000).toLocaleString('pl-PL') + ' · ' + esc(x.from || '?') + ' → ' + esc(x.to || '?') + ' · ' +
+                 esc(RESULTS[x.result] || x.result) + (x.msg ? ' – ' + esc(x.msg) : '') + '</div>';
+        }).join('');
+      }
+      h += '<p class="muted">Agent ' + esc(r.agent) + ' · PHP ' + esc(r.php) + '</p>';
+      box.innerHTML = h;
+      $('updCheck').onclick = function () { updatesCard('check'); };
+      if ($('updGo')) $('updGo').onclick = function () { if (confirm('Zaktualizować panel do wersji ' + L.version + '?')) updatesCard('update'); };
+      if ($('updBack')) $('updBack').onclick = function () { if (confirm('Przywrócić poprzednią wersję panelu?')) updatesCard('rollback'); };
+    });
   }
 
   // ================= lista iPadów =================

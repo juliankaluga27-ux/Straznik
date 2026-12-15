@@ -16,6 +16,14 @@ register_shutdown_function(function () {
     }
 });
 
+// Agent aktualizacji: po wysłaniu odpowiedzi, najwyżej co kilka godzin, sprawdza nową wersję panelu.
+register_shutdown_function(function () {
+    if (!defined('SZ_AGENT_AUTO') && is_file(__DIR__ . '/update.php')) {
+        define('SZ_AGENT_AUTO', 1);
+        try { include __DIR__ . '/update.php'; } catch (Throwable $e) { /* panel działa dalej */ }
+    }
+});
+
 require __DIR__ . '/lib.php';
 
 header('Content-Type: application/json; charset=utf-8');

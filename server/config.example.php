@@ -8,4 +8,9 @@ return [
 
     // Po założeniu swojego konta zmień na false, żeby nikt obcy nie mógł się zarejestrować.
     'allow_registration' => true,
+
+    // Agent aktualizacji (update.php): sam instaluje nowe wersje panelu z GitHuba.
+    // false = aktualizacje tylko ręcznie (Konto → Aktualizacje panelu).
+    'auto_update' => true,
+    'update_check_hours' => 6,
 ];

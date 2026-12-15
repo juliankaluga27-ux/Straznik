@@ -1,0 +1,17 @@
+name: Kontrola manifestu panelu
+
+on:
+  push:
+    paths: ['server/**', 'tools/make_manifest.py']
+  pull_request:
+    paths: ['server/**']
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: manifest.json zgadza się z plikami serwera
+        run: python3 tools/make_manifest.py --verify
+      - name: Składnia PHP
+        run: for f in server/*.php; do php -l "$f"; done
