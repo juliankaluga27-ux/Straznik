@@ -54,6 +54,7 @@ function sz_db(): PDO {
         sz_fail(500, 'Nie można połączyć się z bazą danych. Sprawdź dane w config.php.');
     }
     sz_schema($pdo);
+    $GLOBALS['sz_pdo'] = $pdo; // raport tygodniowy po odpowiedzi korzysta z gotowego połączenia
     return $pdo;
 }
 
@@ -102,6 +103,9 @@ function sz_schema(PDO $db) {
     // Kolumny dodane w 1.4 (starsze bazy).
     $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'notified'")->fetch();
     if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN notified TEXT NULL, ADD COLUMN history MEDIUMTEXT NULL");
+    // Kolumna dodana w 1.6: tydzień ostatnio wysłanego raportu.
+    $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'report_week'")->fetch();
+    if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN report_week VARCHAR(10) NULL");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_attempts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         kind VARCHAR(20) NOT NULL,
@@ -212,6 +216,10 @@ function sz_public_config($cfg): array {
         $cfg['people'][$pid]['pinSet'] = !empty($p['pin']);
         unset($cfg['people'][$pid]['pin']);
     }
+    foreach ((array)($cfg['otp'] ?? []) as $oid => $o) {
+        if (!is_array($o)) { unset($cfg['otp'][$oid]); continue; }
+        unset($cfg['otp'][$oid]['pin']);
+    }
     return $cfg;
 }
 
@@ -230,6 +238,22 @@ function sz_merge_pins(array $old, array $cfg, array $newPins): array {
         if (!empty($old['people'][$pid]['pin'])) $p['pin'] = $old['people'][$pid]['pin'];
         $people[$pid] = $p;
     }
+    // Kody jednorazowe: hash zostaje ze starych ustawień, nowy kod przychodzi jako "o:<id>".
+    $otps = [];
+    foreach ((array)($cfg['otp'] ?? []) as $oid => $o) {
+        $oid = (string)$oid;
+        if (!preg_match('/^[a-z0-9]{1,16}$/', $oid) || !is_array($o)) continue;
+        unset($o['pin']);
+        $was = (array)($old['otp'][$oid] ?? []);
+        if (!empty($was['pin'])) $o['pin'] = $was['pin'];
+        if (!empty($was['used'])) $o['used'] = true;          // „użyty” ustawia tylko iPad
+        if (isset($was['uses'])) $o['uses'] = $was['uses'];
+        $o['level'] = (int)($o['level'] ?? 1) === 2 ? 2 : 1;
+        $o['name'] = sz_cut((string)($o['name'] ?? ''), 30);
+        $o['until'] = max(0, (int)($o['until'] ?? 0));
+        $o['once'] = !empty($o['once']);
+        $otps[$oid] = $o;
+    }
     foreach ($newPins as $key => $pin) {
         $key = (string)$key; $pin = (string)$pin;
         if ($pin !== '' && !sz_valid_pin($pin)) throw new InvalidArgumentException('Kod musi mieć od 4 do 8 cyfr.');
@@ -239,8 +263,14 @@ function sz_merge_pins(array $old, array $cfg, array $newPins): array {
         } elseif (strpos($key, 'p:') === 0 && isset($people[substr($key, 2)])) {
             $pid = substr($key, 2);
             if ($pin === '') unset($people[$pid]['pin']); else $people[$pid]['pin'] = sz_pin_hash($pin);
+        } elseif (strpos($key, 'o:') === 0 && isset($otps[substr($key, 2)]) && $pin !== '') {
+            $otps[substr($key, 2)]['pin'] = sz_pin_hash($pin);
         }
     }
+    foreach ($otps as $oid => $o) {
+        if (empty($o['pin']) || ($o['until'] > 0 && $o['until'] < time() - 86400)) unset($otps[$oid]);
+    }
+    $cfg['otp'] = $otps ?: new stdClass();
     $all = array_values(array_filter(array_merge(array_values($pins), array_map(function ($p) { return $p['pin'] ?? ''; }, array_values($people)))));
     if (count($all) !== count(array_unique($all))) throw new InvalidArgumentException('Każdy kod musi być inny.');
     $cfg['pins'] = $pins;
@@ -257,7 +287,7 @@ function sz_level_rule(array $cfg, int $rank): array { return (array)($cfg['leve
 function sz_person_rule(array $cfg, string $pid, int $rank): array {
     $r = sz_level_rule($cfg, $rank);
     $p = (array)($cfg['people'][$pid] ?? []);
-    foreach (['limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'from', 'to', 'maxExtend'] as $k) {
+    foreach (['limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'limitWe', 'from', 'to', 'fromWe', 'toWe', 'maxExtend'] as $k) {
         if (isset($p[$k]) && $p[$k] !== '') $r[$k] = $p[$k];
     }
     return $r;
@@ -286,7 +316,7 @@ function sz_guardian_view(array $cfg, $usage, $apps, $history, string $gpid): ar
     $children = [];
     foreach ((array)$cfg['people'] as $pid => $p) {
         if ((int)($p['rank'] ?? 1) !== 1) continue;
-        $children[$pid] = array_intersect_key((array)$p, array_flip(['name', 'from', 'to', 'limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'birthday']));
+        $children[$pid] = array_intersect_key((array)$p, array_flip(['name', 'from', 'to', 'limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'limitWe', 'fromWe', 'toWe', 'birthday']));
     }
     $mine = [];
     foreach ((array)($cfg['requests'] ?? []) as $id => $r) {
@@ -466,3 +496,87 @@ function sz_cut(string $s, int $len): string {
     $s = trim($s);
     return function_exists('mb_substr') ? mb_substr($s, 0, $len, 'UTF-8') : substr($s, 0, $len);
 }
+
+// ---------- Raport tygodniowy ----------
+
+function sz_fmt_min(int $min): string {
+    if ($min < 60) return $min . ' min';
+    return intdiv($min, 60) . ' h' . ($min % 60 ? ' ' . ($min % 60) . ' min' : '');
+}
+
+// Dni poprzedniego tygodnia (pn–nd) jako RRRR-MM-DD i jego oznaczenie, np. 2026-W50.
+function sz_last_week(int $now = 0): array {
+    $now = $now ?: time();
+    $mon = strtotime('monday last week', $now);
+    $days = [];
+    for ($i = 0; $i < 7; $i++) $days[] = date('Y-m-d', strtotime("+$i day", $mon));
+    return [date('o-\WW', $mon), $days];
+}
+
+// Treść raportu dla jednego iPada; null, gdy w tym tygodniu nie ma danych.
+function sz_week_report(array $dev, array $cfg, array $history, array $days) {
+    $cfg = sz_migrate_people($cfg);
+    $apps = [];
+    foreach ((array)sz_json_decode($dev['apps'] ?? '') as $a) if (isset($a['bid'])) $apps[$a['bid']] = $a['name'] ?? $a['bid'];
+    $any = false;
+    foreach ($days as $d) if (!empty($history[$d])) $any = true;
+    if (!$any) return null;
+    $names = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
+    $out = "Raport Strażnika za tydzień " . date('j.m', strtotime($days[0])) . "–" . date('j.m.Y', strtotime($days[6])) . "\niPad: " . ($dev['name'] ?: $dev['code']) . "\n";
+    foreach ((array)$cfg['people'] as $pid => $p) {
+        if ((int)($p['rank'] ?? 1) !== 1) continue;
+        $mins = []; $hit = 0; $extra = 0; $streak = null;
+        foreach ($days as $d) {
+            $e = (array)($history[$d][$pid] ?? []);
+            $mins[] = (int)round(($e['used'] ?? 0) / 60);
+            if (!empty($e['hit'])) $hit++;
+            $extra += (int)($e['extra'] ?? 0);
+            if (isset($e['streak'])) $streak = (int)$e['streak'];
+        }
+        $total = array_sum($mins);
+        $usedDays = count(array_filter($mins));
+        $out .= "\n" . ($p['name'] ?? 'Dziecko') . "\n";
+        $out .= "  Razem: " . sz_fmt_min($total) . ($usedDays ? ", średnio " . sz_fmt_min((int)round($total / $usedDays)) . " w dni z iPadem" : "") . "\n";
+        $max = max(1, max($mins));
+        foreach ($mins as $i => $m) {
+            $out .= "  " . $names[$i] . " " . str_pad(sz_fmt_min($m), 12) . str_repeat('█', (int)round($m / $max * 20)) . "\n";
+        }
+        $out .= "  Wyczerpany limit: " . $hit . ($hit == 1 ? " dzień" : " dni") . ", dodatkowy czas: " . sz_fmt_min($extra) . "\n";
+        if ($streak !== null) $out .= "  Seria dobrych dni: " . $streak . "\n";
+    }
+    $appSum = [];
+    foreach ($days as $d) foreach ((array)($history[$d]['_apps'] ?? []) as $bid => $sec) $appSum[$bid] = ($appSum[$bid] ?? 0) + (int)$sec;
+    arsort($appSum);
+    if ($appSum) {
+        $out .= "\nNajczęściej używane aplikacje:\n";
+        foreach (array_slice($appSum, 0, 5, true) as $bid => $sec) $out .= "  " . ($apps[$bid] ?? $bid) . ": " . sz_fmt_min((int)round($sec / 60)) . "\n";
+    }
+    $from = strtotime($days[0]); $to = strtotime($days[6] . ' 23:59:59');
+    $req = ['new' => 0, 'approved' => 0, 'rejected' => 0];
+    foreach ((array)($cfg['requests'] ?? []) as $r) {
+        $at = (int)($r['at'] ?? 0);
+        if ($at >= $from && $at <= $to && isset($req[$r['status'] ?? ''])) $req[$r['status']]++;
+    }
+    if (array_sum($req)) $out .= "\nProśby: " . array_sum($req) . " (zaakceptowane " . $req['approved'] . ", odrzucone " . $req['rejected'] . ", czekają " . $req['new'] . ")\n";
+    return $out;
+}
+
+// Po zakończonym tygodniu wysyła raport mailem właścicielowi każdego iPada (raz na tydzień, kilka iPadów na zapytanie).
+function sz_weekly_reports(PDO $db, int $now = 0) {
+    list($week, $days) = sz_last_week($now);
+    $st = $db->prepare('SELECT d.*, u.email FROM sz_devices d JOIN sz_users u ON u.id = d.user_id WHERE d.report_week IS NULL OR d.report_week <> ? LIMIT 5');
+    $st->execute([$week]);
+    $panel = (sz_https() ? 'https' : 'http') . '://' . explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0] . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    foreach ($st->fetchAll() as $dev) {
+        // Najpierw oznacz – dwa równoległe zapytania nie wyślą dwóch maili.
+        $mark = $db->prepare('UPDATE sz_devices SET report_week = ? WHERE id = ? AND (report_week IS NULL OR report_week <> ?)');
+        $mark->execute([$week, $dev['id'], $week]);
+        if (!$mark->rowCount()) continue;
+        $cfg = sz_json_decode($dev['config'] ?? '');
+        if (!is_array($cfg) || (isset($cfg['weeklyReport']) && !$cfg['weeklyReport'])) continue;
+        $text = sz_week_report($dev, $cfg, (array)(sz_json_decode($dev['history'] ?? '') ?: []), $days);
+        if ($text === null) continue;
+        sz_mail((string)$dev['email'], 'Strażnik: raport tygodnia (' . ($dev['name'] ?: $dev['code']) . ')', $text . "\nPanel: " . $panel . "\nRaporty wyłączysz w panelu: Ogólne → Raport tygodniowy.\n\n— Strażnik");
+    }
+}
+

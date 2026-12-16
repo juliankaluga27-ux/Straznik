@@ -1,21 +1,24 @@
 {
-  "version": "1.5.0",
-  "date": "2026-12-15",
+  "version": "1.6.0",
+  "date": "2026-12-16",
   "minPhp": "7.0",
   "changes": [
-    "Dziecko może prosić o czas albo dostęp – do opiekuna lub admina",
-    "Opiekun daje czas z prośby dziecka, odrzuca ją albo przekazuje adminowi",
-    "Maile o prośbach dzieci do opiekunów z wpisanym e-mailem",
-    "Mniej płatków śniegu i przełącznik śniegu w Ogólnych",
-    "Aplikacja Strażnik Panel na telefon (AltStore, KSign)"
+    "Ostrzeżenie 5 i 1 min przed końcem czasu",
+    "Osobne limity i godziny w weekend",
+    "Bank czasu – niewykorzystane minuty na jutro",
+    "Seria dobrych dni z nagrodą",
+    "Blokada stron w Safari",
+    "Kody jednorazowe",
+    "Raport tygodniowy mailem i wykres 7 dni",
+    "Przycisk „Wróć do dnia” w nocnym motywie"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
-    "INSTRUKCJA.txt": "037338d77599d4f7a975254198310a74d0280c9cc2c09096fd3de8f1ccae98d6",
-    "api.php": "bb565d513487b3b55eb187e099b0f518fd4682485f7faf7f02e0404a8a5de7d3",
+    "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
+    "api.php": "1ec3e3b6f3ab5c2e0180fcc26ce1698509db87a5520d1c73faafc0d63303f1c0",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "8cef048221e94783da0119954a5529a47d3747d02e3f0ab4f011783f0d421669",
-    "lib.php": "c59b5e1ea3702c311179e34a6d838cdd8c126f9604f7802df312d43ccad022af"
+    "index.html": "7ae7d754795ad19d081f35c149da7ff0dba568f1f5035ca6ca21e19f3f4c2283",
+    "lib.php": "4b3ec94031a3c8c499617154513d222e96964f99a23190f7d2e3a77c26ab5bd6"
   }
 }

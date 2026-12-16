@@ -71,6 +71,14 @@
   .timepair { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:6px 0; }
   .timepair label { display:flex; flex-direction:column; font-size:14px; color:var(--muted); gap:4px; }
   .badges { font-size:20px; letter-spacing:2px; }
+  .streak { font-weight:700; color:#e8590c; white-space:nowrap; }
+  .week { display:flex; gap:6px; align-items:flex-end; height:130px; margin:6px 0 12px; }
+  .wcol { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; font-size:12px; color:var(--muted); min-width:0; }
+  .wcol i { display:block; width:100%; max-width:34px; background:var(--acc); border-radius:4px 4px 0 0; margin:2px 0; }
+  .wcol i.over { background:var(--bad); }
+  .wcol .wv { font-size:11px; white-space:nowrap; }
+  .otpcode { font:700 34px/1.2 ui-monospace,Menlo,monospace; letter-spacing:4px; text-align:center; padding:12px; margin:8px 0; border:2px dashed var(--acc); border-radius:12px; }
+  .otp-used, .otp-old { color:var(--bad); }
   .person { border-top:1px solid var(--line); padding:12px 0; }
   .person:first-of-type { border-top:0; }
   .count { background:var(--bad); color:#fff; border-radius:10px; padding:0 6px; font-size:12px; margin-left:4px; }
@@ -178,6 +186,7 @@
     if (!rule) return 0;
     var day = int(rule['limit' + weekday()], -1);
     if (day >= 0) return day === 0 ? -1 : day;
+    if (weekday() >= 6) { var we = int(rule.limitWe, -1); if (we >= 0) return we === 0 ? -1 : we; }
     var def = int(rule.limit, 0);
     return def > 0 ? def : 0;
   }
@@ -205,7 +214,7 @@
   function personRule(cfg, pid, rank) {
     var r = {}, lv = ((cfg.levels || {})[rank]) || {}, p = (cfg.people || {})[pid] || {};
     Object.keys(lv).forEach(function (k) { r[k] = lv[k]; });
-    ['limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'from', 'to', 'maxExtend'].forEach(function (k) {
+    ['limit', 'limit1', 'limit2', 'limit3', 'limit4', 'limit5', 'limit6', 'limit7', 'limitWe', 'from', 'to', 'fromWe', 'toWe', 'maxExtend'].forEach(function (k) {
       if (p[k] != null && p[k] !== '') r[k] = p[k];
     });
     return r;
@@ -230,6 +239,46 @@
     }
     var b = ['⭐']; if (under) b.push('🏅'); if (noExtra) b.push('🌱');
     return b;
+  }
+  // Bank czasu i nagroda za serię (dziś, z iPada).
+  function carryFor(u, pid) { return int((u.bank || {})[pid], 0) + int((u.streakBonus || {})[pid], 0); }
+  function carryNote(u, pid) {
+    var b = int((u.bank || {})[pid], 0), s = int((u.streakBonus || {})[pid], 0), p = [];
+    if (b) p.push('🏦 bank +' + fmt(b)); if (s) p.push('🔥 nagroda +' + fmt(s));
+    return p.join(' · ');
+  }
+  function streakOf(history, pid) {
+    var days = Object.keys(history || {}).sort().reverse();
+    for (var i = 0; i < days.length; i++) { var e = history[days[i]] && history[days[i]][pid]; if (e && e.streak != null) return int(e.streak, 0); }
+    return -1;
+  }
+  function streakHtml(history, pid) {
+    var n = streakOf(history, pid);
+    return n > 0 ? ' <span class="streak" title="Seria dobrych dni">🔥 ' + n + '</span>' : '';
+  }
+  // Ostatnie 7 dni: słupki minut na dzień dla każdego dziecka i najczęściej używane aplikacje.
+  function weekHtml(history, cfg, appNameFn) {
+    var days = [], d = new Date(); d.setHours(12);
+    for (var i = 7; i >= 1; i--) { var x = new Date(d.getTime() - i * 864e5); days.push(x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2)); }
+    var any = days.some(function (k) { return history && history[k]; });
+    if (!any) return '';
+    var DN = ['Nd', 'Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So'];
+    var h = '<div class="card"><h2>📊 Ostatnie 7 dni</h2>';
+    people(cfg, 1).forEach(function (k) {
+      var mins = days.map(function (day) { var e = history[day] && history[day][k.id]; return e ? Math.round(+e.used / 60) : 0; });
+      var max = Math.max.apply(null, mins.concat([1])), total = mins.reduce(function (a, b) { return a + b; }, 0);
+      h += '<h3>' + esc(k.p.name) + streakHtml(history, k.id) + ' <span class="muted">· razem ' + fmt(total) + '</span></h3><div class="week">' +
+        mins.map(function (m, i) {
+          var e = history[days[i]] && history[days[i]][k.id], dn = DN[new Date(days[i] + 'T12:00:00').getDay()];
+          return '<div class="wcol" title="' + esc(days[i] + ': ' + fmt(m)) + '"><span class="wv">' + (m ? fmt(m).replace(' min', '′') : '') + '</span>' +
+            '<i class="' + (e && e.hit ? 'over' : '') + '" style="height:' + Math.max(2, Math.round(m / max * 90)) + 'px"></i><span>' + dn + '</span></div>';
+        }).join('') + '</div>';
+    });
+    var sum = {};
+    days.forEach(function (day) { var a = (history[day] || {})._apps || {}; Object.keys(a).forEach(function (b) { sum[b] = (sum[b] || 0) + int(a[b], 0); }); });
+    var top = Object.keys(sum).sort(function (a, b) { return sum[b] - sum[a]; }).slice(0, 5);
+    if (top.length) h += '<h3>Najczęściej używane</h3>' + top.map(function (b) { return '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>' + esc(appNameFn(b)) + '</span><b>' + fmt(Math.round(sum[b] / 60)) + '</b></div>'; }).join('');
+    return h + '<p class="muted">Czerwony słupek = tego dnia skończył się limit. Co tydzień raport przychodzi też mailem (Ogólne → Raport tygodniowy).</p></div>';
   }
   function badgesHtml(history, pid) {
     var b = badgesFor(history, pid);
@@ -618,13 +667,14 @@
     h += '\u0000KIDREQ\u0000';
     h += '<div class="card"><h2>Dzieci</h2>';
     var kids = people(cfg, 1);
+    var apps0 = (function () { var a = g.apps || {}; return Object.keys(a).map(function (x) { return a[x]; }); })();
     if (!kids.length) h += '<p class="muted">Admin nie dodał jeszcze dzieci.</p>';
     kids.forEach(function (k) {
-      var lim = personLimitToday(cfg, k.id, 1), bonus = int(((u.levelBonus || {})[k.id]), 0) + int(((cb.people || {})[k.id]), 0);
+      var lim = personLimitToday(cfg, k.id, 1), bonus = int(((u.levelBonus || {})[k.id]), 0) + int(((cb.people || {})[k.id]), 0) + (lim > 0 ? carryFor(u, k.id) : 0);
       var used = Math.floor(int((u.people || {})[k.id], 0) / 60), total = Math.max(0, lim) + bonus, has = lim !== 0 || bonus > 0;
       var pr = personRule(cfg, k.id, 1);
-      h += '<div class="person"><b style="font-size:18px">' + esc(k.p.name) + (isBirthday(k.p) ? ' 🎂' : '') + '</b><div>' + badgesHtml(g.history, k.id) + '</div>' +
-        '<div class="muted">Dziś: ' + fmt(used) + (has ? ' z ' + fmt(total) : ' · bez limitu') + '</div>' +
+      h += '<div class="person"><b style="font-size:18px">' + esc(k.p.name) + (isBirthday(k.p) ? ' 🎂' : '') + '</b>' + streakHtml(g.history, k.id) + '<div>' + badgesHtml(g.history, k.id) + '</div>' +
+        '<div class="muted">Dziś: ' + fmt(used) + (has ? ' z ' + fmt(total) : ' · bez limitu') + (carryNote(u, k.id) ? ' · ' + carryNote(u, k.id) : '') + '</div>' +
         (has ? '<div class="bar"><i class="' + (used >= total ? 'over' : '') + '" style="width:' + (total ? Math.min(100, used / total * 100) : 0) + '%"></i></div>' : '') +
         (perms.canExtend ? '<div class="plus" style="margin-top:8px">' + [5, 15, 30, 60].map(function (m) {
           return '<button data-kid="' + esc(k.id) + '" data-m="' + m + '"' + (m > perms.quotaLeft ? ' disabled' : '') + '>+' + m + '</button>'; }).join(' ') + '</div>' : '') +
@@ -632,6 +682,7 @@
         (perms.canSetHours ? '<button class="primary" data-hours="' + esc(k.id) + '">Zapisz godziny</button> <span class="muted">Puste = cały dzień.</span>' : '') + '</div>';
     });
     h += '</div>';
+    h += weekHtml(g.history || {}, cfg, function (b) { return appName2(apps0, b); });
     // Aplikacje z kodem
     var apps = (function () { var a = g.apps || {}; return Object.keys(a).map(function (x) { return a[x]; }); })();
     var rules = cfg.apps || {}, def = int(cfg.defaultLevel, 0);
@@ -745,17 +796,19 @@
   }
 
   // Szybka zmiana: od razu zapis. Gdy iPad zdążył coś zmienić, pobierz świeże dane i nałóż zmianę jeszcze raz.
-  function quick(mutate, msg) {
+  function quick(mutate, msg, extraPins) {
     if (S.dirty && !confirm('Masz też inne niezapisane zmiany. Zapisać je razem z tą?')) return;
     mutate(S.cfg);
-    call({ action: 'save', device: S.device, config: S.cfg, baseRev: S.rev, newPins: S.newPins }).then(function (r) {
+    var pins = {}; Object.keys(S.newPins).forEach(function (k) { pins[k] = S.newPins[k]; });
+    Object.keys(extraPins || {}).forEach(function (k) { pins[k] = extraPins[k]; });
+    return call({ action: 'save', device: S.device, config: S.cfg, baseRev: S.rev, newPins: pins }).then(function (r) {
       if (r.ok) { toast(msg || 'Zapisano.'); return refresh(); }
       if (r._status !== 409) { toast(r.error); return refresh(); }
       return call({ action: 'get', device: S.device }).then(function (g) {
         if (!g.ok) { toast(g.error); return; }
         var cfg = norm(JSON.parse(JSON.stringify(g.config || {})));
         mutate(cfg);
-        return call({ action: 'save', device: S.device, config: cfg, baseRev: g.rev, newPins: {} }).then(function (r2) {
+        return call({ action: 'save', device: S.device, config: cfg, baseRev: g.rev, newPins: extraPins || {} }).then(function (r2) {
           toast(r2.ok ? (msg || 'Zapisano.') : r2.error); return refresh();
         });
       });
@@ -924,8 +977,11 @@
     var h = birthdayBanner(S.cfg) + factCard(S.cfg) + '<div class="card"><h2>Osoby</h2>';
     people(S.cfg).forEach(function (x) {
       var rank = int(x.p.rank, 1);
-      var bonus = int((u.levelBonus || {})[x.id], 0) + int((cb.people || {})[x.id], 0);
-      h += usageRow(x.p.name + (rank === 2 ? ' (opiekun)' : '') + (isBirthday(x.p) && rank === 1 ? ' 🎂' : ''), (u.people || {})[x.id], personLimitToday(S.cfg, x.id, rank), bonus, 'people', x.id);
+      var plim = personLimitToday(S.cfg, x.id, rank);
+      var bonus = int((u.levelBonus || {})[x.id], 0) + int((cb.people || {})[x.id], 0) + (plim > 0 ? carryFor(u, x.id) : 0);
+      var n = rank === 1 ? streakOf(S.data.history, x.id) : -1;
+      h += usageRow(x.p.name + (rank === 2 ? ' (opiekun)' : '') + (isBirthday(x.p) && rank === 1 ? ' 🎂' : '') + (n > 0 ? ' 🔥' + n : ''), (u.people || {})[x.id], plim, bonus, 'people', x.id);
+      if (carryNote(u, x.id)) h += '<p class="muted" style="margin:-4px 0 8px">' + carryNote(u, x.id) + '</p>';
     });
     h += '<p class="muted">Przyciski dodają minuty na dziś. iPad pobierze zmianę przy najbliższej synchronizacji (co ' + int(S.cfg.syncMinutes, 10) + ' min).</p></div><div class="card"><h2>Aplikacje dziś</h2>';
     var bids = {};
@@ -934,7 +990,7 @@
     var list = Object.keys(bids).sort(function (a, b) { return appName(a).localeCompare(appName(b), 'pl'); });
     if (!list.length) h += '<p class="muted">Dziś jeszcze nic nie używano.</p>';
     list.forEach(function (b) { h += usageRow(appName(b), (u.apps || {})[b], limitToday((S.cfg.apps || {})[b]), bonusFor('apps', b), 'apps', b); });
-    v.innerHTML = h + '</div>';
+    v.innerHTML = h + '</div>' + weekHtml(S.data.history || {}, S.cfg, appName);
     Array.prototype.forEach.call(v.querySelectorAll('.plus button'), function (b) {
       b.onclick = function () {
         var g = b.getAttribute('data-g'), k = b.getAttribute('data-k'), m = int(b.getAttribute('data-m'), 0);
@@ -946,12 +1002,15 @@
   // ---------- pełna edycja ----------
   function limitsHtml(base) {
     var h = '<div class="days"><label>Każdego dnia <input type="number" min="0" inputmode="numeric" placeholder="brak" data-path="' + base + '|limit"></label>';
+    h += '<label>🏖 Weekend (sob.–niedz.) <input type="number" min="0" inputmode="numeric" placeholder="jw." data-path="' + base + '|limitWe"></label>';
     DAYS.forEach(function (d, i) { h += '<label>' + d + ' <input type="number" min="0" inputmode="numeric" placeholder="jw." data-path="' + base + '|limit' + (i + 1) + '"></label>'; });
-    return h + '</div><p class="muted">Minuty. Puste = bez limitu. Dzień tygodnia zastępuje „Każdego dnia”; 0 = brak dostępu tego dnia.</p>';
+    return h + '</div><p class="muted">Minuty. Puste = bez limitu. Weekend zastępuje „Każdego dnia” w sobotę i niedzielę, a konkretny dzień tygodnia – oba; 0 = brak dostępu tego dnia.</p>';
   }
   function hoursHtml(base) {
     return '<label class="row"><span>Od</span><input class="short" type="text" placeholder="07:00" data-path="' + base + '|from"></label>' +
-           '<label class="row"><span>Do</span><input class="short" type="text" placeholder="21:00" data-path="' + base + '|to"></label>';
+           '<label class="row"><span>Do</span><input class="short" type="text" placeholder="21:00" data-path="' + base + '|to"></label>' +
+           '<label class="row"><span>🏖 W weekend od</span><input class="short" type="text" placeholder="jak wyżej" data-path="' + base + '|fromWe"></label>' +
+           '<label class="row"><span>🏖 W weekend do</span><input class="short" type="text" placeholder="jak wyżej" data-path="' + base + '|toWe"></label>';
   }
   function ruleSummary(bid) {
     var r = (S.cfg.apps || {})[bid]; if (!r) return '';
@@ -1025,7 +1084,9 @@
             '<label class="row"><span>Urodziny 🎂</span><input type="date" class="bigtime" style="min-width:170px" data-path="' + esc(base) + '|birthday"></label>' +
             '<h3>Dozwolone godziny tego dziecka</h3><div class="timepair"><label>Od<input type="time" class="bigtime" data-path="' + esc(base) + '|from"></label>' +
             '<label>Do<input type="time" class="bigtime" data-path="' + esc(base) + '|to"></label></div>' +
-            '<p class="muted">Puste = jak w Uprawnieniach → Dzieci.</p>' +
+            '<h3>🏖 Godziny w weekend</h3><div class="timepair"><label>Od<input type="time" class="bigtime" data-path="' + esc(base) + '|fromWe"></label>' +
+            '<label>Do<input type="time" class="bigtime" data-path="' + esc(base) + '|toWe"></label></div>' +
+            '<p class="muted">Puste = jak w Uprawnieniach → Dzieci (weekend puste = jak w tygodniu).</p>' +
             '<h3>Własny limit dzienny (min)</h3>' + limitsHtml(esc(base));
         } else {
           h += '<label class="row"><span>E-mail (prośby dzieci)</span><input type="email" data-path="' + esc(base) + '|email" placeholder="opcjonalnie"></label>' +
@@ -1147,11 +1208,23 @@
       '<label class="row"><span>iPad pobiera zmiany z panelu co</span><select data-kind="int" data-def="10" data-path="syncMinutes">' +
         [1, 2, 5, 10, 15, 30, 60].map(function (m) { return '<option value="' + m + '">' + fmt(m) + '</option>'; }).join('') + '</select></label>' +
       '<label class="row"><span>Prezent urodzinowy dla dziecka (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="30" data-path="birthdayMinutes"></label>' +
+      '<label class="row"><span>⏳ Ostrzeżenie 5 i 1 min przed końcem czasu (napis i głos)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="warn"></label>' +
+      '<label class="row"><span>🏦 Bank czasu: niewykorzystane minuty dziecka na jutro – najwyżej (min, 0 = wyłączony)</span><input class="short" type="number" min="0" data-kind="int" data-def="0" data-path="bankMax"></label>' +
+      '<label class="row"><span>🔥 Seria: nagroda co tyle dobrych dni (0 = wyłączona)</span><input class="short" type="number" min="0" data-kind="int" data-def="5" data-path="streakDays"></label>' +
+      '<label class="row"><span>🔥 Nagroda za serię (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="20" data-path="streakMinutes"></label>' +
+      '<label class="row"><span>📊 Raport tygodniowy mailem (w poniedziałek)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="weeklyReport"></label>' +
       '<label class="row"><span>Dziecko może prosić o czas i dostęp (🙋 na iPadzie)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="childRequests"></label>' +
       '<label class="row"><span>Śnieg w panelu (grudzień – 6 stycznia)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="snow"></label>' +
       '<label class="row"><span>Ciekawostka dnia (na iPadzie i w panelu)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="facts"></label>' +
       '<label class="row"><span>Kod-niespodzianka (easter egg, włącza tryb admina)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="eggCode"></label>' +
-      '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Zmiany zapisuje pasek na dole.</p></div>';
+      '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Dobry dzień w serii = dziecko korzystało z iPada, nie wyczerpało limitu i nie dostało dodatkowego czasu. Zmiany zapisuje pasek na dole.</p></div>';
+    var web = S.cfg.web || {}, wm = web.mode || 'off';
+    h += '<div class="card"><h2>🌐 Strony w Safari</h2><div class="radios" id="webRadios">' +
+      [['off', 'Bez blokady'], ['block', 'Blokuj strony z listy'], ['allow', 'Tylko strony z listy']].map(function (o) {
+        return '<label class="' + (wm === o[0] ? 'on' : '') + '"><input type="radio" name="webmode" value="' + o[0] + '"' + (wm === o[0] ? ' checked' : '') + '>' + o[1] + '</label>';
+      }).join('') + '</div>' +
+      '<textarea id="webList" rows="6" style="width:100%;margin-top:8px" placeholder="youtube.com&#10;tiktok.com">' + esc(web.list || '') + '</textarea>' +
+      '<p class="muted">Jedna strona w linii, np. youtube.com (działa też dla m.youtube.com). W trybie admina wszystko jest dozwolone. Blokada działa w Safari – inne przeglądarki (np. Chrome) zablokuj kodem w zakładce Aplikacje.</p></div>';
     if (!NATIVE) {
       h += '<div class="card"><h2>Ten iPad</h2>' +
         '<label class="row"><span>Nazwa iPada</span><input type="text" id="devName" maxlength="60" value="' + esc(S.data.name || '') + '"></label>' +
@@ -1168,6 +1241,11 @@
               'Cydia: ' + (val === 0 ? 'bez kodu' : val === 3 ? 'tylko admin' : levelName(val)));
       };
     });
+    Array.prototype.forEach.call(v.querySelectorAll('input[name=webmode]'), function (r) {
+      r.onchange = function () { obj(S.cfg, 'web').mode = r.value; markDirty(); viewGeneralRadios(); };
+    });
+    function viewGeneralRadios() { Array.prototype.forEach.call(v.querySelectorAll('#webRadios label'), function (l) { l.className = l.querySelector('input').checked ? 'on' : ''; }); }
+    $('webList').onchange = function () { obj(S.cfg, 'web').list = this.value.trim(); markDirty(); };
     $('noDel').onchange = function () {
       var on = this.checked;
       quick(function (cfg) { cfg.childNoDelete = on; }, on ? 'Usuwanie tylko w trybie admina.' : 'Usuwanie aplikacji dozwolone.');
@@ -1221,6 +1299,57 @@
     };
   }
 
+  // ---------- Kody jednorazowe ----------
+  function otpState(o) {
+    var now = Date.now() / 1000;
+    if (o.once && o.used) return ['used', 'użyty'];
+    if (int(o.until, 0) && now > int(o.until, 0)) return ['old', 'wygasł'];
+    return ['ok', 'aktywny' + (int(o.until, 0) ? ' do ' + new Date(int(o.until, 0) * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')];
+  }
+  function otpHtml() {
+    var all = S.cfg.otp || {}, ids = Object.keys(all).sort(function (a, b) { return int(all[b].created, 0) - int(all[a].created, 0); });
+    var h = '<div class="card"><h2>🎟 Kody jednorazowe</h2><p class="muted">Kod dla babci, kolegi albo na chwilę: otwiera aplikacje do wybranego poziomu i nie liczy się do limitu żadnej osoby.</p>' +
+      '<label class="row"><span>Dla kogo (opis)</span><input type="text" id="otpName" maxlength="30" placeholder="np. Babcia"></label>' +
+      '<label class="row"><span>Poziom</span><select id="otpLevel"><option value="1">' + esc(levelName(1)) + '</option><option value="2">' + esc(levelName(2)) + '</option></select></label>' +
+      '<label class="row"><span>Ważny</span><select id="otpValid">' +
+        [['once', 'Jedno użycie (24 h)'], ['30', '30 minut'], ['60', '1 godzina'], ['120', '2 godziny'], ['day', 'Do końca dnia']].map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') +
+      '</select></label><p><button class="primary" id="otpNew">Utwórz kod</button></p><div id="otpShow"></div>';
+    if (ids.length) h += '<h3>Utworzone kody</h3>' + ids.map(function (id) {
+      var o = all[id], st = otpState(o);
+      return '<div class="row"><span><b>' + esc(o.name || 'Kod') + '</b> · ' + esc(levelName(int(o.level, 1))) + (o.once ? ' · jedno użycie' : '') +
+        '<br><span class="muted otp-' + st[0] + '">' + esc(st[1]) + (int(o.uses, 0) ? ' · użyty ' + int(o.uses, 0) + '×' : '') + '</span></span>' +
+        '<button class="danger" data-otprm="' + esc(id) + '">Usuń</button></div>';
+    }).join('');
+    return h + '<p class="muted">iPad dostanie nowy kod przy najbliższej synchronizacji (co ' + int(S.cfg.syncMinutes, 10) + ' min). Kod widać tylko raz – zapisz go albo wyślij SMS-em.</p></div>';
+  }
+  function bindOtp(v) {
+    $('otpNew').onclick = function () {
+      var digits = '', buf = new Uint32Array(6);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (var i = 0; i < 6; i++) digits += String(buf[i] % 10);
+      if (digits.charAt(0) === '0') digits = '1' + digits.slice(1);
+      var id = 'o' + Date.now().toString(36), now = Math.floor(Date.now() / 1000), val = $('otpValid').value, until;
+      if (val === 'once') until = now + 86400;
+      else if (val === 'day') { var e = new Date(); e.setHours(23, 59, 59, 0); until = Math.floor(e.getTime() / 1000); }
+      else until = now + int(val, 60) * 60;
+      var entry = { name: $('otpName').value.trim() || 'Kod jednorazowy', level: int($('otpLevel').value, 1), until: until, once: val === 'once', created: now };
+      var extra = {}; extra['o:' + id] = digits;
+      var p = quick(function (cfg) { obj(cfg, 'otp')[id] = entry; }, 'Kod utworzony.', extra);
+      var show = function () {
+        var box = $('otpShow');
+        if (box) box.innerHTML = '<div class="otpcode">' + digits.slice(0, 3) + ' ' + digits.slice(3) + '</div><p class="muted">' + esc(entry.name) + ' · ' + esc(levelName(entry.level)) + '. Zapisz kod – później nie będzie go widać.</p>';
+      };
+      if (p && p.then) p.then(function () { if (S.tab === 'pins') show(); });
+    };
+    Array.prototype.forEach.call(v.querySelectorAll('[data-otprm]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-otprm');
+        if (!confirm('Usunąć ten kod? Przestanie działać po najbliższej synchronizacji iPada.')) return;
+        quick(function (cfg) { if (cfg.otp) delete cfg.otp[id]; }, 'Kod usunięty.');
+      };
+    });
+  }
+
   function viewPins(v) {
     var set = S.cfg.pinsSet || {};
     var h = '<div class="card"><h2>Kody admina</h2><p class="muted">Wpisz nowy kod (4–8 cyfr) i zapisz. Kody dzieci i opiekunów ustawisz w zakładce Osoby. Każdy kod musi być inny.</p>';
@@ -1232,7 +1361,8 @@
         '<input class="short" type="password" inputmode="numeric" maxlength="8" data-pin="' + l + '" placeholder="nowy kod"></label>';
       if (l !== '3' && set[l]) h += '<p style="text-align:right;margin:0 0 6px"><button class="danger" data-rm="' + l + '">Usuń kod</button></p>';
     });
-    v.innerHTML = h + '<p class="muted">Kod trybu admina wpisany na ekranie blokady zamiast zwykłego kodu iPada (po jednorazowym ustawieniu w aplikacji Strażnik → Ten iPad) albo w polu kodu Strażnika włącza tryb admina: wszystko odblokowane, Cydia, usuwanie aplikacji, czas się nie liczy. Wyjście: przycisk ADMIN u góry ekranu. Dwa szybkie stuknięcia ikony = wejście do aplikacji kodem opiekuna lub admina.</p></div>';
+    v.innerHTML = h + '<p class="muted">Kod trybu admina wpisany na ekranie blokady zamiast zwykłego kodu iPada (po jednorazowym ustawieniu w aplikacji Strażnik → Ten iPad) albo w polu kodu Strażnika włącza tryb admina: wszystko odblokowane, Cydia, usuwanie aplikacji, czas się nie liczy. Wyjście: przycisk ADMIN u góry ekranu. Dwa szybkie stuknięcia ikony = wejście do aplikacji kodem opiekuna lub admina.</p></div>' + otpHtml();
+    bindOtp(v);
     Array.prototype.forEach.call(v.querySelectorAll('[data-pin]'), function (el) {
       el.onchange = function () {
         var l = el.getAttribute('data-pin');

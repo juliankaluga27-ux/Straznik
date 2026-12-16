@@ -77,6 +77,16 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Nowości w 1.6.0
+
+- **Ostrzeżenie przed końcem czasu.** 5 minut i 1 minutę przed końcem limitu albo dozwolonych godzin iPad pokazuje u góry napis i mówi, ile zostało. Wyłączysz to w zakładce Ogólne.
+- **Weekend.** Limity mają pole „🏖 Weekend”, a godziny pola „W weekend od/do”. Działają w sobotę i niedzielę. Ustawienie konkretnego dnia tygodnia ma pierwszeństwo.
+- **Bank czasu.** Niewykorzystane minuty dziecka z wczoraj przechodzą na dziś, najwyżej tyle, ile ustawisz w Ogólnych (0 = wyłączony). Dodatkowy czas i minuty z banku nie przechodzą dalej.
+- **Seria dobrych dni 🔥.** Dobry dzień to dzień, w którym dziecko korzystało z iPada, nie wyczerpało limitu i nie dostało dodatkowego czasu. Co 5 dobrych dni (do zmiany) dziecko dostaje nagrodę, domyślnie +20 min, z gratulacjami i konfetti. Seria jest widoczna w panelu.
+- **Blokada stron w Safari.** Ogólne → Strony w Safari: blokujesz strony z listy albo dopuszczasz tylko strony z listy. Inne przeglądarki zablokuj kodem jak zwykłe aplikacje. W trybie admina strony nie są blokowane.
+- **Kody jednorazowe.** Kody → Kody jednorazowe: kod 6 cyfr dla babci albo kolegi, ważny na jedno użycie, 30 min, 1 h, 2 h albo do końca dnia. Otwiera aplikacje do wybranego poziomu i nie liczy się do limitu żadnej osoby. iPad dostaje kod przy najbliższej synchronizacji.
+- **Raport tygodniowy.** W poniedziałek admin dostaje mailem podsumowanie poprzedniego tygodnia: czas każdego dziecka dzień po dniu, wyczerpane limity, dodatkowy czas, serię, najczęściej używane aplikacje i prośby. W panelu, w zakładce Dzisiaj, jest wykres ostatnich 7 dni.
+
 ### Easter eggi
 
 - **Potrząśnij iPadem na ekranie „Czas minął”:** kłódka spada, a Strażnik daje znać, że nie śpi.
@@ -159,6 +169,7 @@ W panelu ustawisz też, kto może otwierać Cydię, i zlecisz usunięcie aplikac
 - Tweak nie zablokuje pojedynczych funkcji wewnątrz innych aplikacji, np. zakupów w grze. Blokuje całe aplikacje.
 - Odblokowanie iPada odciskiem palca (Touch ID) zawsze otwiera tryb dziecka.
 - Ktoś, kto zna tryb bezpieczny Substrate albo ma dostęp przez SSH, może obejść blokadę.
+- Blokada stron działa tylko w Safari.
 
 ## Budowanie
 

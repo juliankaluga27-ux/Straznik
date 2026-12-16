@@ -8,6 +8,9 @@
 #define SZ_CONFIG_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.plist"
 #define SZ_USAGE_PATH  @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.usage.plist"
 #define SZ_NOTIFY      "pl.juliankaluga.straznik/reload"
+#define SZ_STREAK_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.streak.plist"
+// Safari ma dostęp do własnego folderu, więc reguły stron SpringBoard zapisuje tam.
+#define SZ_WEB_PATH    @"/var/mobile/Library/Safari/pl.juliankaluga.straznik.web.plist"
 
 #define SZ_MIN_PIN 4
 #define SZ_MAX_PIN 8
@@ -58,6 +61,27 @@ static inline NSInteger SZWeekday(void) {
     return ((w + 5) % 7) + 1;
 }
 
+static inline BOOL SZIsWeekend(void) { return SZWeekday() >= 6; }
+
+// Dzień w formacie RRRR-MM-DD przesunięty o offset dni od dziś (np. -1 = wczoraj).
+static inline NSString *SZDayOffset(NSInteger offset) {
+    NSDate *d = [[NSCalendar currentCalendar] dateByAddingUnit:NSCalendarUnitDay value:offset toDate:[NSDate date] options:0];
+    NSDateComponents *c = [[NSCalendar currentCalendar] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:d];
+    return [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)c.year, (long)c.month, (long)c.day];
+}
+
+// Dzień przed podanym dniem RRRR-MM-DD.
+static inline NSString *SZDayBefore(NSString *day) {
+    NSArray *p = [day componentsSeparatedByString:@"-"];
+    if (p.count != 3) return @"";
+    NSDateComponents *c = [NSDateComponents new];
+    c.year = SZInt(p[0], 2000); c.month = SZInt(p[1], 1); c.day = SZInt(p[2], 1); c.hour = 12;
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:[cal dateFromComponents:c] options:0];
+    NSDateComponents *o = [cal components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:d];
+    return [NSString stringWithFormat:@"%04ld-%02ld-%02ld", (long)o.year, (long)o.month, (long)o.day];
+}
+
 static inline NSInteger SZMinutesNow(void) {
     NSDateComponents *c = [[NSCalendar currentCalendar] components:NSCalendarUnitHour | NSCalendarUnitMinute fromDate:[NSDate date]];
     return c.hour * 60 + c.minute;
@@ -78,9 +102,19 @@ static inline NSInteger SZParseHHMM(id v) {
 }
 
 // Czy teraz mieści się w godzinach od–do. Brak godzin = zawsze.
+// W weekend (sobota, niedziela) obowiązują godziny „fromWe–toWe”, jeśli są ustawione.
+static inline NSInteger SZHoursFrom(NSDictionary *rule) {
+    if (SZIsWeekend() && SZParseHHMM(rule[@"fromWe"]) >= 0 && SZParseHHMM(rule[@"toWe"]) >= 0) return SZParseHHMM(rule[@"fromWe"]);
+    return SZParseHHMM(rule[@"from"]);
+}
+static inline NSInteger SZHoursTo(NSDictionary *rule) {
+    if (SZIsWeekend() && SZParseHHMM(rule[@"fromWe"]) >= 0 && SZParseHHMM(rule[@"toWe"]) >= 0) return SZParseHHMM(rule[@"toWe"]);
+    return SZParseHHMM(rule[@"to"]);
+}
 static inline BOOL SZInHours(NSDictionary *rule) {
-    NSInteger from = SZParseHHMM(rule[@"from"]);
-    NSInteger to = SZParseHHMM(rule[@"to"]);
+    if (![rule isKindOfClass:[NSDictionary class]]) return YES;
+    NSInteger from = SZHoursFrom(rule);
+    NSInteger to = SZHoursTo(rule);
     if (from < 0 || to < 0 || from == to) return YES;
     NSInteger now = SZMinutesNow();
     if (from < to) return now >= from && now < to;
@@ -92,6 +126,10 @@ static inline NSInteger SZLimitToday(NSDictionary *rule) {
     if (![rule isKindOfClass:[NSDictionary class]]) return 0;
     NSInteger day = SZInt(rule[[NSString stringWithFormat:@"limit%ld", (long)SZWeekday()]], -1);
     if (day >= 0) return day == 0 ? -1 : day; // 0 w dniu tygodnia = aplikacja zablokowana tego dnia
+    if (SZIsWeekend()) {
+        NSInteger we = SZInt(rule[@"limitWe"], -1); // limit na weekend (sobota i niedziela)
+        if (we >= 0) return we == 0 ? -1 : we;
+    }
     NSInteger def = SZInt(rule[@"limit"], 0);
     return def > 0 ? def : 0;
 }
@@ -120,7 +158,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.5.0"
+#define SZ_VERSION            @"1.6.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"
@@ -252,6 +290,25 @@ static inline NSDictionary *SZPersonForPIN(NSDictionary *cfg, NSString *pin) {
     return nil;
 }
 
+// Kod jednorazowy z panelu: @{otp, rank, name} albo nil (zły, wygasły lub już użyty).
+// otp[id] = { pin (hash), level 1|2, until (czas Unix, 0 = bez terminu), once, used, name }
+static inline NSDictionary *SZOTPForPIN(NSDictionary *cfg, NSString *pin) {
+    NSString *h = SZHashPIN(pin);
+    NSDictionary *all = [cfg[@"otp"] isKindOfClass:[NSDictionary class]] ? cfg[@"otp"] : nil;
+    if (!h || !all) return nil;
+    double now = [[NSDate date] timeIntervalSince1970];
+    for (NSString *oid in all) {
+        NSDictionary *o = all[oid];
+        if (![o isKindOfClass:[NSDictionary class]] || ![o[@"pin"] isKindOfClass:[NSString class]] || ![o[@"pin"] isEqualToString:h]) continue;
+        double until = [o[@"until"] respondsToSelector:@selector(doubleValue)] ? [o[@"until"] doubleValue] : 0;
+        if (until > 0 && now > until) return nil;
+        if (SZBool(o[@"once"], NO) && SZBool(o[@"used"], NO)) return nil;
+        NSString *name = [o[@"name"] isKindOfClass:[NSString class]] && [o[@"name"] length] ? o[@"name"] : @"Kod jednorazowy";
+        return @{ @"otp": oid, @"rank": @(MAX(1, MIN(2, SZInt(o[@"level"], 1)))), @"name": name, @"until": @(until) };
+    }
+    return nil;
+}
+
 static inline NSDictionary *SZPerson(NSDictionary *cfg, NSString *pid) {
     NSDictionary *p = pid ? cfg[@"people"][pid] : nil;
     return [p isKindOfClass:[NSDictionary class]] ? p : nil;
@@ -269,7 +326,7 @@ static inline NSDictionary *SZPersonRule(NSDictionary *cfg, NSString *pid, NSInt
     NSDictionary *lv = cfg[@"levels"][[NSString stringWithFormat:@"%ld", (long)rank]];
     if ([lv isKindOfClass:[NSDictionary class]]) [r addEntriesFromDictionary:lv];
     NSDictionary *p = SZPerson(cfg, pid);
-    NSArray *own = @[@"limit", @"limit1", @"limit2", @"limit3", @"limit4", @"limit5", @"limit6", @"limit7", @"from", @"to", @"maxExtend"];
+    NSArray *own = @[@"limit", @"limit1", @"limit2", @"limit3", @"limit4", @"limit5", @"limit6", @"limit7", @"limitWe", @"from", @"to", @"fromWe", @"toWe", @"maxExtend"];
     for (NSString *k in own) {
         id v = p[k];
         if (v && !([v isKindOfClass:[NSString class]] && [v length] == 0)) r[k] = v;

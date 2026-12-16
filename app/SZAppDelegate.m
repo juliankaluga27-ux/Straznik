@@ -270,6 +270,15 @@ static BOOL SZAdminModeActive(void) {
         people[pid] = p;
     }
     pub[@"people"] = people;
+    NSMutableDictionary *otps = [NSMutableDictionary dictionary];
+    NSDictionary *allOtp = [cfg[@"otp"] isKindOfClass:[NSDictionary class]] ? cfg[@"otp"] : @{};
+    for (NSString *oid in allOtp) {
+        NSMutableDictionary *o = [allOtp[oid] isKindOfClass:[NSDictionary class]] ? [allOtp[oid] mutableCopy] : nil;
+        if (!o) continue;
+        [o removeObjectForKey:@"pin"];
+        otps[oid] = o;
+    }
+    pub[@"otp"] = otps;
 
     NSDictionary *usage = [NSDictionary dictionaryWithContentsOfFile:SZ_USAGE_PATH];
     if (![usage[@"day"] isEqual:SZToday()]) usage = @{};
@@ -322,6 +331,21 @@ static BOOL SZAdminModeActive(void) {
         if ([oldPin isKindOfClass:[NSString class]] && oldPin.length) p[@"pin"] = oldPin;
         people[pid] = p;
     }
+    // Kody jednorazowe: kod (hash) zostaje ze starych ustawień, nowy przychodzi jako "o:<id>".
+    NSMutableDictionary *otps = [NSMutableDictionary dictionary];
+    NSDictionary *inOtp = [cfg[@"otp"] isKindOfClass:[NSDictionary class]] ? cfg[@"otp"] : @{};
+    for (NSString *oid in inOtp) {
+        NSMutableDictionary *o = [inOtp[oid] isKindOfClass:[NSDictionary class]] ? [inOtp[oid] mutableCopy] : nil;
+        if (!o || oid.length == 0 || oid.length > 16) continue;
+        [o removeObjectForKey:@"pin"];
+        NSString *oldPin = cur[@"otp"][oid][@"pin"];
+        if ([oldPin isKindOfClass:[NSString class]] && oldPin.length) o[@"pin"] = oldPin;
+        // „Użyty” i licznik użyć ustawia tylko iPad – panel ich nie cofa.
+        if (SZBool(cur[@"otp"][oid][@"used"], NO)) o[@"used"] = @YES;
+        if (cur[@"otp"][oid][@"uses"]) o[@"uses"] = cur[@"otp"][oid][@"uses"];
+        o[@"level"] = @(SZInt(o[@"level"], 1) == 2 ? 2 : 1);
+        otps[oid] = o;
+    }
     NSDictionary *np = [b[@"newPins"] isKindOfClass:[NSDictionary class]] ? b[@"newPins"] : @{};
     for (NSString *key in np) {
         NSString *pin = [np[key] isKindOfClass:[NSString class]] ? np[key] : @"";
@@ -334,8 +358,17 @@ static BOOL SZAdminModeActive(void) {
         } else if ([key hasPrefix:@"p:"] && people[[key substringFromIndex:2]]) {
             NSMutableDictionary *p = people[[key substringFromIndex:2]];
             if (pin.length == 0) [p removeObjectForKey:@"pin"]; else p[@"pin"] = SZHashPIN(pin);
+        } else if ([key hasPrefix:@"o:"] && otps[[key substringFromIndex:2]] && pin.length) {
+            otps[[key substringFromIndex:2]][@"pin"] = SZHashPIN(pin);
         }
     }
+    // Kody bez kodu albo przeterminowane ponad dobę – usuń.
+    double nowUnix = [[NSDate date] timeIntervalSince1970];
+    for (NSString *oid in [otps allKeys]) {
+        double until = [otps[oid][@"until"] respondsToSelector:@selector(doubleValue)] ? [otps[oid][@"until"] doubleValue] : 0;
+        if (![otps[oid][@"pin"] length] || (until > 0 && until < nowUnix - 86400)) [otps removeObjectForKey:oid];
+    }
+    cfg[@"otp"] = otps;
     NSMutableArray *vals = [[pins allValues] mutableCopy];
     for (NSString *pid in people) if ([people[pid][@"pin"] length]) [vals addObject:people[pid][@"pin"]];
     if ([NSSet setWithArray:vals].count != vals.count) return SZFail(400, @"Każdy kod musi być inny.");
@@ -351,7 +384,7 @@ static BOOL SZAdminModeActive(void) {
 - (NSDictionary *)guardianGet {
     NSMutableDictionary *cfg = SZReadConfig();
     NSMutableDictionary *children = [NSMutableDictionary dictionary];
-    NSArray *keep = @[@"name", @"from", @"to", @"limit", @"limit1", @"limit2", @"limit3", @"limit4", @"limit5", @"limit6", @"limit7", @"birthday"];
+    NSArray *keep = @[@"name", @"from", @"to", @"limit", @"limit1", @"limit2", @"limit3", @"limit4", @"limit5", @"limit6", @"limit7", @"limitWe", @"fromWe", @"toWe", @"birthday"];
     for (NSString *pid in cfg[@"people"]) {
         NSDictionary *p = cfg[@"people"][pid];
         if (SZInt(p[@"rank"], 1) != 1) continue;

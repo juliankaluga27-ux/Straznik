@@ -1,3 +1,4 @@
+#import <objc/message.h>
 // Strażnik – kontrola rodzicielska dla iOS 9 (SpringBoard).
 // Blokada aplikacji kodem z 3 poziomami, limity czasu, godziny, przedłużanie czasu w granicach ustalonych przez admina.
 #import <UIKit/UIKit.h>
@@ -70,6 +71,32 @@
 - (BOOL)stopSpeakingAtBoundary:(NSInteger)b;
 @end
 
+#pragma mark - Mowa i komunikaty
+
+static id gSpeech;
+static id SZSynth(void) {
+    if (!gSpeech) {
+        dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+        Class Synth = NSClassFromString(@"AVSpeechSynthesizer");
+        if (Synth) gSpeech = [Synth new];
+    }
+    return gSpeech;
+}
+static BOOL SZIsSpeaking(void) { id s = SZSynth(); return [s respondsToSelector:@selector(isSpeaking)] && [s isSpeaking]; }
+static void SZStopSpeaking(void) { id s = SZSynth(); if ([s respondsToSelector:@selector(stopSpeakingAtBoundary:)]) [s stopSpeakingAtBoundary:0]; }
+// Mówi tekst po polsku (synteza mowy iOS).
+static void SZSpeak(NSString *text) {
+    id synth = SZSynth();
+    Class Utt = NSClassFromString(@"AVSpeechUtterance"), Voice = NSClassFromString(@"AVSpeechSynthesisVoice");
+    if (!synth || !Utt || !text.length) return;
+    if (SZIsSpeaking()) SZStopSpeaking();
+    id u = [Utt speechUtteranceWithString:text];
+    id voice = [Voice voiceWithLanguage:@"pl-PL"];
+    if (voice) [u setVoice:voice];
+    [u setRate:0.45f];
+    [synth speakUtterance:u];
+}
+
 typedef NS_ENUM(NSInteger, SZBlock) {
     SZBlockNone = 0,
     SZBlockAppLimit,
@@ -108,10 +135,25 @@ static void SZSetAdminMode(BOOL on);
 
 #pragma mark - Konfiguracja i użycie
 
+// Reguły stron dla Safari (osobny proces z własnym folderem). Tryb admina = bez blokad.
+static void SZWriteWebRules(void) {
+    if (![[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+    NSDictionary *web = [gConfig[@"web"] isKindOfClass:[NSDictionary class]] ? gConfig[@"web"] : @{};
+    NSString *mode = [web[@"mode"] isKindOfClass:[NSString class]] ? web[@"mode"] : @"off";
+    NSString *list = [web[@"list"] isKindOfClass:[NSString class]] ? web[@"list"] : @"";
+    NSString *admin = gConfig[@"pins"][@"3"];
+    BOOL on = SZBool(gConfig[@"enabled"], YES) && [admin isKindOfClass:[NSString class]] && admin.length > 0 && !gAdminMode;
+    NSDictionary *rules = @{ @"mode": on ? mode : @"off", @"list": list, @"at": [NSDate date] };
+    NSDictionary *old = [NSDictionary dictionaryWithContentsOfFile:SZ_WEB_PATH];
+    if ([old[@"mode"] isEqual:rules[@"mode"]] && [old[@"list"] isEqual:list]) return;
+    [rules writeToFile:SZ_WEB_PATH atomically:YES];
+}
+
 static void SZLoadConfig(void) {
     NSMutableDictionary *d = [[NSDictionary dictionaryWithContentsOfFile:SZ_CONFIG_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
     SZMigratePeople(d); // stare kody poziomów 1 i 2 działają dalej jako osoby
     gConfig = d;
+    SZWriteWebRules();
 }
 
 static BOOL SZEnabled(void) {
@@ -158,26 +200,73 @@ static void SZSaveUsage(void) {
 
 static NSInteger SZPersonLimitToday(NSString *pid, NSInteger rank);
 
-// Podsumowanie zakończonego dnia dla każdej osoby (do odznak). Trzyma 60 ostatnich dni.
-static void SZRecordHistory(NSDictionary *u) {
+// Koniec dnia: historia (60 dni), seria dobrych dni i bank czasu.
+// Zwraca to, co przechodzi na nowy dzień: { bank: {pid: min}, streakBonus: {pid: min}, streakWin: {pid: n} }.
+static NSDictionary *SZCloseDay(NSDictionary *u) {
     NSString *day = u[@"day"];
-    NSDictionary *people = [u[@"people"] isKindOfClass:[NSDictionary class]] ? u[@"people"] : nil;
-    if (![day isKindOfClass:[NSString class]] || !people.count) return;
-    NSMutableDictionary *h = [[NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (![day isKindOfClass:[NSString class]]) return nil;
+    NSDictionary *people = [u[@"people"] isKindOfClass:[NSDictionary class]] ? u[@"people"] : @{};
+    NSDictionary *apps = [u[@"apps"] isKindOfClass:[NSDictionary class]] ? u[@"apps"] : @{};
+    NSDictionary *plimit = [u[@"plimit"] isKindOfClass:[NSDictionary class]] ? u[@"plimit"] : @{};
+    NSDictionary *hit = [u[@"hit"] isKindOfClass:[NSDictionary class]] ? u[@"hit"] : @{};
+    NSDictionary *got = [u[@"gotExtra"] isKindOfClass:[NSDictionary class]] ? u[@"gotExtra"] : @{};
+    if (!people.count && !apps.count) return nil;
+    BOOL yesterday = [day isEqualToString:SZDayOffset(-1)];
+    NSInteger bankMax = MAX(0, SZInt(gConfig[@"bankMax"], 0));
+    NSInteger sDays = MAX(0, SZInt(gConfig[@"streakDays"], 5));
+    NSInteger sMin = MAX(0, SZInt(gConfig[@"streakMinutes"], 20));
+    NSMutableDictionary *streaks = [[NSDictionary dictionaryWithContentsOfFile:SZ_STREAK_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *bank = [NSMutableDictionary dictionary], *sBonus = [NSMutableDictionary dictionary], *sWin = [NSMutableDictionary dictionary];
     NSMutableDictionary *entry = [NSMutableDictionary dictionary];
     for (NSString *pid in people) {
         NSInteger rank = SZInt(SZPerson(gConfig, pid)[@"rank"], 1);
-        entry[pid] = @{ @"used": @([people[pid] doubleValue]), @"limit": @(SZPersonLimitToday(pid, rank)),
-                        @"extra": @(SZInt(u[@"gotExtra"][pid], 0)) };
+        double used = [people[pid] doubleValue];
+        NSInteger limit = plimit[pid] ? SZInt(plimit[pid], 0) : SZPersonLimitToday(pid, rank);
+        NSInteger extra = SZInt(got[pid], 0);
+        BOOL hitLimit = SZBool(hit[pid], NO);
+        NSMutableDictionary *e = [@{ @"used": @(used), @"limit": @(limit), @"extra": @(extra) } mutableCopy];
+        if (hitLimit) e[@"hit"] = @YES;
+        if (rank == 1 && limit > 0) {
+            // Seria: kolejne dni korzystania z iPada bez wyczerpania limitu i bez dodatkowego czasu.
+            if (sDays > 0) {
+                NSDictionary *st = [streaks[pid] isKindOfClass:[NSDictionary class]] ? streaks[pid] : @{};
+                if (![st[@"last"] isEqual:day]) {
+                    BOOL good = !hitLimit && extra == 0;
+                    NSInteger n = good ? SZInt(st[@"n"], 0) + 1 : 0;
+                    NSInteger best = MAX(n, SZInt(st[@"best"], 0));
+                    streaks[pid] = @{ @"n": @(n), @"best": @(best), @"last": day };
+                    if (good && n > 0 && fmod((double)n, (double)sDays) == 0 && yesterday) {
+                        if (sMin > 0) sBonus[pid] = @(sMin);
+                        sWin[pid] = @(n);
+                    }
+                }
+                e[@"streak"] = @(SZInt(streaks[pid][@"n"], 0));
+            }
+            // Bank: niewykorzystane minuty z wczoraj (bez dodatków) przechodzą na dziś, najwyżej bankMax.
+            if (bankMax > 0 && yesterday) {
+                NSInteger left = limit - (NSInteger)floor(used / 60.0);
+                if (left > 0) bank[pid] = @(MIN(bankMax, left));
+            }
+        }
+        entry[pid] = e;
     }
+    if (apps.count) {
+        NSMutableDictionary *a = [NSMutableDictionary dictionary];
+        for (NSString *bid in apps) { NSInteger sec = (NSInteger)[apps[bid] doubleValue]; if (sec >= 30) a[bid] = @(sec); }
+        if (a.count) entry[@"_apps"] = a;
+    }
+    NSMutableDictionary *h = [[NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
     h[day] = entry;
     NSArray *days = [[h allKeys] sortedArrayUsingSelector:@selector(compare:)];
     for (NSUInteger i = 0; i + 60 < days.count; i++) [h removeObjectForKey:days[i]];
     [h writeToFile:SZ_HISTORY_PATH atomically:YES];
+    [streaks writeToFile:SZ_STREAK_PATH atomically:YES];
+    return @{ @"bank": bank, @"streakBonus": sBonus, @"streakWin": sWin };
 }
 
 static void SZEnsureDay(void) {
     NSString *today = SZToday();
+    NSDictionary *carry = nil;
     if (!gUsage) {
         NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:SZ_USAGE_PATH];
         gUsage = [NSMutableDictionary dictionary];
@@ -187,13 +276,17 @@ static void SZEnsureDay(void) {
                 gUsage[k] = [v isKindOfClass:[NSDictionary class]] ? [v mutableCopy] : v;
             }
         } else if (saved) {
-            SZRecordHistory(saved);
+            carry = SZCloseDay(saved);
         }
     }
     if (![gUsage[@"day"] isEqual:today]) {
-        if (gUsage[@"day"]) SZRecordHistory(gUsage);
+        if (gUsage[@"day"]) carry = SZCloseDay(gUsage);
         [gUsage removeAllObjects];
         gUsage[@"day"] = today;
+        for (NSString *k in @[@"bank", @"streakBonus", @"streakWin"]) {
+            NSDictionary *v = carry[k];
+            if ([v isKindOfClass:[NSDictionary class]] && v.count) gUsage[k] = [v mutableCopy];
+        }
         gUsageDirty = YES;
     }
 }
@@ -266,6 +359,14 @@ static NSString *SZBadges(NSString *pid) {
     return b;
 }
 
+// Dozwolony dziś czas osoby w sekundach (z dodatkami, bankiem i nagrodą za serię); -1 = bez limitu.
+static double SZPersonAllowed(NSString *who, NSInteger sess) {
+    NSInteger limit = SZPersonLimitToday(who, sess);
+    if (limit == 0) return -1;
+    return (MAX(0, limit) + SZInt(SZSub(@"levelBonus")[who], 0) + SZConfigBonus(@"people", who)
+            + SZInt(SZSub(@"bank")[who], 0) + SZInt(SZSub(@"streakBonus")[who], 0)) * 60.0;
+}
+
 // Limity liczą się osobno dla każdej osoby (who). Admin (ranga 3) nie ma limitów.
 static SZBlock SZCheckBlock(NSString *bid, NSInteger sess, NSString *who) {
     if (sess >= 3) return SZBlockNone;
@@ -279,7 +380,10 @@ static SZBlock SZCheckBlock(NSString *bid, NSInteger sess, NSString *who) {
             NSString *key = SZPairKey(who, bid);
             double allowed = (MAX(0, limit) + SZInt(SZSub(@"appBonus")[key], 0) + SZConfigBonus(@"apps", bid) + (who ? SZConfigBonus(@"papps", key) : 0)) * 60.0;
             double used = who ? SZUsed(@"papps", key) : SZUsed(@"apps", bid);
-            if (used >= allowed) return SZBlockAppLimit;
+            if (used >= allowed) {
+                if (sess == 1 && who) { SZSub(@"hit")[who] = @YES; gUsageDirty = YES; }
+                return SZBlockAppLimit;
+            }
         }
     }
     if ((sess == 1 || sess == 2) && who) {
@@ -287,14 +391,50 @@ static SZBlock SZCheckBlock(NSString *bid, NSInteger sess, NSString *who) {
         if (!SZInHours(pr) && [SZSub(@"hoursUntil")[[@"P" stringByAppendingString:who]] doubleValue] < now) return SZBlockLevelHours;
         // Aplikacje oznaczone „nie liczy się do limitu” działają też po wyczerpaniu limitu osoby.
         if (SZBool(rule[@"countLevel"], YES)) {
-            NSInteger limit = SZPersonLimitToday(who, sess);
-            if (limit != 0) {
-                double allowed = (MAX(0, limit) + SZInt(SZSub(@"levelBonus")[who], 0) + SZConfigBonus(@"people", who)) * 60.0;
-                if (SZUsed(@"people", who) >= allowed) return SZBlockLevelLimit;
+            double allowed = SZPersonAllowed(who, sess);
+            if (allowed >= 0 && SZUsed(@"people", who) >= allowed) {
+                if (sess == 1) { SZSub(@"hit")[who] = @YES; gUsageDirty = YES; }
+                return SZBlockLevelLimit;
             }
         }
     }
     return SZBlockNone;
+}
+
+// Sekundy do końca dozwolonych godzin (-1 = bez godzin).
+static double SZSecondsToHoursEnd(NSDictionary *rule) {
+    NSInteger from = SZHoursFrom(rule), to = SZHoursTo(rule);
+    if (from < 0 || to < 0 || from == to) return -1;
+    NSDateComponents *c = [[NSCalendar currentCalendar] components:NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:[NSDate date]];
+    double r = to * 60.0 - (c.hour * 3600.0 + c.minute * 60.0 + c.second);
+    if (r <= 0) r += 86400;
+    return r;
+}
+
+// Ile sekund zostało do blokady (limit albo koniec godzin); -1 = bez ograniczeń.
+static double SZRemaining(NSString *bid, NSInteger sess, NSString *who) {
+    if (sess >= 3 || SZRequiredLevel(bid) == 0) return -1;
+    double best = -1, now = CFAbsoluteTimeGetCurrent(), r;
+    NSDictionary *rule = SZAppRule(bid);
+    if (rule) {
+        if ([SZSub(@"hoursUntil")[bid] doubleValue] < now && (r = SZSecondsToHoursEnd(rule)) >= 0) best = r;
+        NSInteger limit = SZLimitToday(rule);
+        if (limit != 0) {
+            NSString *key = SZPairKey(who, bid);
+            double allowed = (MAX(0, limit) + SZInt(SZSub(@"appBonus")[key], 0) + SZConfigBonus(@"apps", bid) + (who ? SZConfigBonus(@"papps", key) : 0)) * 60.0;
+            r = MAX(0, allowed - (who ? SZUsed(@"papps", key) : SZUsed(@"apps", bid)));
+            if (best < 0 || r < best) best = r;
+        }
+    }
+    if ((sess == 1 || sess == 2) && who) {
+        NSDictionary *pr = SZPersonRule(gConfig, who, sess);
+        if ([SZSub(@"hoursUntil")[[@"P" stringByAppendingString:who]] doubleValue] < now && (r = SZSecondsToHoursEnd(pr)) >= 0 && (best < 0 || r < best)) best = r;
+        if (SZBool(rule[@"countLevel"], YES)) {
+            double allowed = SZPersonAllowed(who, sess);
+            if (allowed >= 0) { r = MAX(0, allowed - SZUsed(@"people", who)); if (best < 0 || r < best) best = r; }
+        }
+    }
+    return best;
 }
 
 // Kod trybu admina; gdy nie ustawiono osobnego, działa kod poziomu 3.
@@ -307,6 +447,25 @@ static BOOL SZIsAdminModePIN(NSString *pin) {
 }
 
 static NSDictionary *SZWhoForPIN(NSString *pin) { return SZPersonForPIN(gConfig, pin); }
+
+// Kod jednorazowy użyty: zapisz to (kod „na raz” przestaje działać) i wyślij do panelu.
+static void SZUseOTP(NSString *oid) {
+    if (!oid) return;
+    NSData *data = [NSData dataWithContentsOfFile:SZ_CONFIG_PATH];
+    NSMutableDictionary *cfg = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainersAndLeaves format:NULL error:NULL] : nil;
+    if (![cfg isKindOfClass:[NSMutableDictionary class]] || ![cfg[@"otp"][oid] isKindOfClass:[NSDictionary class]]) return;
+    NSMutableDictionary *o = [cfg[@"otp"][oid] mutableCopy];
+    o[@"uses"] = @(SZInt(o[@"uses"], 0) + 1);
+    o[@"lastUsed"] = @((long)[[NSDate date] timeIntervalSince1970]);
+    if (SZBool(o[@"once"], NO)) o[@"used"] = @YES;
+    NSMutableDictionary *all = [cfg[@"otp"] mutableCopy];
+    all[oid] = o;
+    cfg[@"otp"] = all;
+    cfg[@"rev"] = @(SZInt(cfg[@"rev"], 0) + 1);
+    SZMigratePeople(cfg);
+    if ([cfg writeToFile:SZ_CONFIG_PATH atomically:YES]) gConfig = cfg;
+    gLastSync = 0;
+}
 
 static NSString *SZAppName(NSString *bid) {
     SBApplication *app = [[%c(SBApplicationController) sharedInstance] applicationWithBundleIdentifier:bid];
@@ -335,6 +494,7 @@ static void SZGoHome(void) {
 - (void)showBlocked:(SZBlock)block bid:(NSString *)bid session:(NSInteger)sess launch:(BOOL)launch success:(void (^)(void))success;
 - (void)showAnyFor:(NSString *)bid success:(void (^)(void))success;
 - (void)showElevateFor:(NSString *)bid success:(void (^)(void))success;
+- (void)celebrateTitle:(NSString *)title message:(NSString *)message then:(void (^)(void))next;
 @end
 
 @interface SZOverlayWindow : UIWindow
@@ -450,18 +610,10 @@ static void SZHideOverlay(void) {
     [v addSubview:_fact];
 }
 
-// Strażnik czyta ciekawostkę na głos (synteza mowy iOS, głos polski).
+// Strażnik czyta ciekawostkę na głos (synteza mowy iOS, głos polski). Drugie stuknięcie przerywa.
 - (void)speakFact {
-    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
-    Class Synth = NSClassFromString(@"AVSpeechSynthesizer"), Utt = NSClassFromString(@"AVSpeechUtterance"), Voice = NSClassFromString(@"AVSpeechSynthesisVoice");
-    if (!Synth || !Utt) return;
-    if (!_speech) _speech = [Synth new];
-    if ([_speech respondsToSelector:@selector(isSpeaking)] && [(id)_speech isSpeaking]) { [(id)_speech stopSpeakingAtBoundary:0]; return; }
-    id u = [Utt speechUtteranceWithString:[@"Ciekawostka dnia. " stringByAppendingString:SZFactOfDay()]];
-    id voice = [Voice voiceWithLanguage:@"pl-PL"];
-    if (voice) [u setVoice:voice];
-    [u setRate:0.45f];
-    [(id)_speech speakUtterance:u];
+    if (SZIsSpeaking()) { SZStopSpeaking(); return; }
+    SZSpeak([@"Ciekawostka dnia. " stringByAppendingString:SZFactOfDay()]);
 }
 
 #pragma mark Wejścia
@@ -829,8 +981,10 @@ static BOOL SZHasGuardians(void) {
     BOOL isPi = [_entry isEqualToString:@"3141"];
     BOOL modePin = SZIsAdminModePIN(_entry);
     NSDictionary *person = SZWhoForPIN(_entry);
+    NSDictionary *otp = (person || modePin) ? nil : SZOTPForPIN(gConfig, _entry); // kod jednorazowy z panelu
+    if (otp) person = otp;
     NSInteger lvl = SZInt(person[@"rank"], 0);
-    NSString *pid = person[@"id"];
+    NSString *pid = person[@"id"]; // dla kodu jednorazowego nil: nie liczy się do limitu żadnej osoby
     [_entry setString:@""];
     [self updateDots];
     if (modePin && _purpose == SZPurposeElevate) {
@@ -854,6 +1008,11 @@ static BOOL SZHasGuardians(void) {
     }
     gFailures = 0;
 
+    if (otp && (_purpose == SZPurposeExtend || (_purpose == SZPurposeAny && !self.bid))) {
+        [self flash:@"Kod jednorazowy tylko otwiera aplikacje."];
+        return;
+    }
+
     if (_purpose == SZPurposeAny) {
         if (!self.bid) { [self flash:@"To nie jest kod trybu admina."]; return; }
         _purpose = SZPurposeUnlock;
@@ -875,6 +1034,7 @@ static BOOL SZHasGuardians(void) {
         }
         SZSetSession(self.bid, lvl, pid);
         _who = pid; _session = lvl;
+        if (otp) SZUseOTP(otp[@"otp"]);
         void (^next)(void) = ^{
             SZBlock block = SZCheckBlock(self.bid, lvl, pid);
             if (block != SZBlockNone) {
@@ -889,6 +1049,17 @@ static BOOL SZHasGuardians(void) {
         if (lvl == 1 && SZBirthdayToday(p) && !SZSub(@"bday")[pid]) {
             SZSub(@"bday")[pid] = @YES; gUsageDirty = YES;
             [self celebrate:SZPersonName(gConfig, pid) then:next];
+            return;
+        }
+        // Seria dobrych dni: gratulacje i nagroda (raz, rano po zdobyciu).
+        NSInteger win = SZInt(SZSub(@"streakWin")[pid ?: @""], 0);
+        if (lvl == 1 && pid && win > 0 && !SZSub(@"streakShown")[pid]) {
+            SZSub(@"streakShown")[pid] = @YES; gUsageDirty = YES;
+            NSInteger bonus = SZInt(SZSub(@"streakBonus")[pid], 0);
+            [self celebrateTitle:[NSString stringWithFormat:@"🔥 %ld dni z rzędu, %@!", (long)win, SZPersonName(gConfig, pid)]
+                         message:bonus ? [NSString stringWithFormat:@"Super! Dziś masz %@ więcej w nagrodę 🏆", SZFormatMinutes(bonus)] : @"Super, trzymaj tak dalej! 🏆"
+                            then:next];
+            SZSpeak([NSString stringWithFormat:@"Brawo! %ld dni z rzędu.", (long)win]);
             return;
         }
         next();
@@ -1019,11 +1190,18 @@ static UIImage *SZConfettiPiece(UIColor *c) {
 
 // Urodziny: życzenia z konfetti, potem dalej zwykłe otwarcie aplikacji.
 - (void)celebrate:(NSString *)name then:(void (^)(void))next {
+    NSInteger bonus = MAX(0, SZInt(gConfig[@"birthdayMinutes"], 30));
+    [self celebrateTitle:[NSString stringWithFormat:@"🎂 Wszystkiego najlepszego, %@!", name]
+                 message:bonus ? [NSString stringWithFormat:@"Dziś masz %@ więcej w prezencie od Strażnika 🎁", SZFormatMinutes(bonus)] : @"Miłego dnia! 🎁"
+                    then:next];
+}
+
+// Gratulacje z konfetti, potem dalej zwykłe otwarcie aplikacji.
+- (void)celebrateTitle:(NSString *)title message:(NSString *)message then:(void (^)(void))next {
     _keypad.hidden = YES; _dots.hidden = YES;
     for (UIView *v in [_actions.subviews copy]) [v removeFromSuperview];
-    _title.text = [NSString stringWithFormat:@"🎂 Wszystkiego najlepszego, %@!", name];
-    NSInteger bonus = MAX(0, SZInt(gConfig[@"birthdayMinutes"], 30));
-    _message.text = bonus ? [NSString stringWithFormat:@"Dziś masz %@ więcej w prezencie od Strażnika 🎁", SZFormatMinutes(bonus)] : @"Miłego dnia! 🎁";
+    _title.text = title;
+    _message.text = message;
     CAEmitterLayer *em = [CAEmitterLayer layer];
     em.emitterPosition = CGPointMake(self.view.bounds.size.width / 2, -10);
     em.emitterShape = kCAEmitterLayerLine;
@@ -1223,7 +1401,7 @@ static void SZSync(void) {
                 NSMutableDictionary *m = [cfg mutableCopy];
                 SZMigratePeople(m);
                 m[@"rev"] = @(SZInt(r[@"rev"], SZInt(cfg[@"rev"], 0)));
-                if ([m writeToFile:SZ_CONFIG_PATH atomically:YES]) { gConfig = m; SZProcessUninstalls(); }
+                if ([m writeToFile:SZ_CONFIG_PATH atomically:YES]) { gConfig = m; SZWriteWebRules(); SZProcessUninstalls(); }
             }
             SZWriteStatus(nil);
         });
@@ -1280,6 +1458,76 @@ static void SZShowBanner(BOOL show) {
     gBanner.hidden = NO;
 }
 
+// Komunikat u góry ekranu na kilka sekund (np. „Zostało 5 minut”). Nie przechwytuje dotyku.
+@interface SZToastWindow : UIWindow
+@end
+@implementation SZToastWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+@end
+
+static SZToastWindow *gToast;
+static UILabel *gToastLabel;
+static NSUInteger gToastToken;
+
+static void SZToast(NSString *text) {
+    CGRect screen = [UIScreen mainScreen].bounds;
+    CGFloat w = MIN(screen.size.width - 40, 460), h = 58;
+    if (!gToast) {
+        gToast = [[SZToastWindow alloc] initWithFrame:CGRectMake((screen.size.width - w) / 2, 26, w, h)];
+        gToast.windowLevel = UIWindowLevelStatusBar + 140;
+        gToast.backgroundColor = [UIColor clearColor];
+        gToast.rootViewController = [SZBannerController new];
+        gToast.rootViewController.view.backgroundColor = [UIColor clearColor];
+        gToastLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, h)];
+        gToastLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        gToastLabel.backgroundColor = [UIColor colorWithRed:0.12 green:0.16 blue:0.26 alpha:0.94];
+        gToastLabel.textColor = [UIColor whiteColor];
+        gToastLabel.font = [UIFont boldSystemFontOfSize:19];
+        gToastLabel.textAlignment = NSTextAlignmentCenter;
+        gToastLabel.numberOfLines = 2;
+        gToastLabel.layer.cornerRadius = 16;
+        gToastLabel.clipsToBounds = YES;
+        [gToast.rootViewController.view addSubview:gToastLabel];
+    }
+    gToast.frame = CGRectMake((screen.size.width - w) / 2, 26, w, h);
+    gToastLabel.text = text;
+    gToast.alpha = 0;
+    gToast.hidden = NO;
+    [UIView animateWithDuration:0.25 animations:^{ gToast.alpha = 1; }];
+    NSUInteger token = ++gToastToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token != gToastToken) return;
+        [UIView animateWithDuration:0.3 animations:^{ gToast.alpha = 0; } completion:^(BOOL f) { if (token == gToastToken) gToast.hidden = YES; }];
+    });
+}
+
+static NSString *SZMinutesWord(NSInteger m) {
+    if (m == 1) return @"minuta";
+    NSInteger last = m - (m / 10) * 10, last2 = m - (m / 100) * 100;
+    if (last >= 2 && last <= 4 && !(last2 >= 12 && last2 <= 14)) return @"minuty";
+    return @"minut";
+}
+
+// Ostrzeżenie 5 minut i 1 minutę przed końcem czasu (baner + głos). Po dodaniu czasu ostrzega ponownie.
+static void SZMaybeWarn(NSString *bid, NSInteger sess, NSString *who) {
+    if (!SZBool(gConfig[@"warn"], YES)) return;
+    double rem = SZRemaining(bid, sess, who);
+    if (rem < 0 || rem > 300 || rem < 1) return;
+    double now = CFAbsoluteTimeGetCurrent();
+    NSMutableDictionary *w = SZSub(@"warned");
+    NSString *k = SZPairKey(who, bid);
+    NSDictionary *prev = [w[k] isKindOfClass:[NSDictionary class]] ? w[k] : nil;
+    NSInteger stage = rem <= 60 ? 2 : 1;
+    // Ten sam koniec czasu (±2 min) i ten sam etap = już ostrzeżono.
+    if (prev && fabs([prev[@"end"] doubleValue] - (now + rem)) < 120 && SZInt(prev[@"stage"], 0) >= stage) return;
+    w[k] = @{ @"end": @(now + rem), @"stage": @(stage) };
+    gUsageDirty = YES;
+    NSInteger m = MAX(1, (NSInteger)ceil(rem / 60.0));
+    NSString *txt = m == 1 ? @"Została 1 minuta" : [NSString stringWithFormat:@"Zostało %ld %@", (long)m, SZMinutesWord(m)];
+    SZToast([NSString stringWithFormat:@"⏳ %@ – %@", txt, SZAppName(bid)]);
+    SZSpeak([txt stringByAppendingString:@"."]);
+}
+
 // Ustawienia (osobny proces) czytają ten plik: w trybie admina panel Strażnika nie pyta o kod.
 static void SZWriteState(void) {
     [@{ @"adminMode": @(gAdminMode), @"since": [NSDate date] } writeToFile:SZ_STATE_PATH atomically:YES];
@@ -1291,6 +1539,7 @@ static void SZSetAdminMode(BOOL on) {
     SZShowBanner(on);
     if (!on) [gSessions removeAllObjects];
     SZWriteState();
+    SZWriteWebRules();
 }
 
 #pragma mark - Zegar
@@ -1376,8 +1625,12 @@ static void SZTick(void) {
         NSDictionary *rule = SZAppRule(bid);
         if ((sess == 1 || sess == 2) && SZBool(rule[@"countLevel"], YES)) {
             SZAdd(@"levels", SZKey(sess), dt);
-            if (who) SZAdd(@"people", who, dt);
+            if (who) {
+                SZAdd(@"people", who, dt);
+                SZSub(@"plimit")[who] = @(SZPersonLimitToday(who, sess)); // limit tego dnia do historii i banku
+            }
         }
+        SZMaybeWarn(bid, sess, who);
     }
     if (gSessions[bid]) SZSetSession(bid, [gSessions[bid][@"level"] integerValue], who);
     if (gUsageDirty && now - gLastSave > 15) SZSaveUsage();
@@ -1450,6 +1703,16 @@ static BOOL SZDeleteBlocked(SBIcon *icon) {
     return SZBool(SZAppRule(bid)[@"noDelete"], NO);
 }
 
+@interface SZTimerTarget : NSObject
+@end
+@implementation SZTimerTarget
+- (void)fire:(NSTimer *)t { SZTick(); }
+@end
+
+static SZTimerTarget *gTimerTarget;
+
+%group SB
+
 %hook SBApplicationIcon
 
 - (void)launchFromLocation:(int)location context:(id)context {
@@ -1503,13 +1766,7 @@ static BOOL SZDeleteBlocked(SBIcon *icon) {
 
 %end
 
-@interface SZTimerTarget : NSObject
-@end
-@implementation SZTimerTarget
-- (void)fire:(NSTimer *)t { SZTick(); }
-@end
 
-static SZTimerTarget *gTimerTarget;
 
 %hook SpringBoard
 
@@ -1529,9 +1786,111 @@ static SZTimerTarget *gTimerTarget;
 
 %end
 
+%end // group SB
+
+#pragma mark - Safari: blokada stron
+
+@interface NSObject (SZSafari)
+- (NSURLRequest *)request;
+- (id)targetFrame;
+- (BOOL)isMainFrame;
+@end
+
+static NSDictionary *gWebRules;
+static NSDate *gWebRulesAt;
+static NSArray *gWebList;
+
+// Reguły zapisuje SpringBoard; czytamy ponownie, gdy plik się zmieni.
+static NSDictionary *SZWebRules(void) {
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:SZ_WEB_PATH error:NULL];
+    NSDate *m = attrs.fileModificationDate;
+    if (!gWebRules || (m && ![m isEqual:gWebRulesAt]) || (!m && gWebRulesAt)) {
+        gWebRules = [NSDictionary dictionaryWithContentsOfFile:SZ_WEB_PATH] ?: @{};
+        gWebRulesAt = m;
+        NSMutableArray *list = [NSMutableArray array];
+        NSString *text = [gWebRules[@"list"] isKindOfClass:[NSString class]] ? [gWebRules[@"list"] lowercaseString] : @"";
+        NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"\n\r,; \t"];
+        for (NSString *raw in [text componentsSeparatedByCharactersInSet:seps]) {
+            NSString *d = raw;
+            NSRange r = [d rangeOfString:@"://"];
+            if (r.location != NSNotFound) d = [d substringFromIndex:r.location + 3];
+            r = [d rangeOfString:@"/"];
+            if (r.location != NSNotFound) d = [d substringToIndex:r.location];
+            if ([d hasPrefix:@"www."]) d = [d substringFromIndex:4];
+            while ([d hasSuffix:@"."]) d = [d substringToIndex:d.length - 1];
+            if ([d rangeOfString:@"."].location != NSNotFound) [list addObject:d];
+        }
+        gWebList = list;
+    }
+    return gWebRules;
+}
+
+// YES = strona zablokowana (tryb „block”: z listy; tryb „allow”: wszystko spoza listy).
+static BOOL SZWebBlocked(NSURL *url) {
+    NSString *scheme = url.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return NO;
+    NSString *mode = SZWebRules()[@"mode"];
+    BOOL block = [mode isEqual:@"block"], allow = [mode isEqual:@"allow"];
+    if (!block && !allow) return NO;
+    NSString *host = url.host.lowercaseString;
+    if (!host.length) return NO;
+    BOOL listed = NO;
+    for (NSString *d in gWebList) {
+        if ([host isEqualToString:d] || [host hasSuffix:[@"." stringByAppendingString:d]]) { listed = YES; break; }
+    }
+    return block ? listed : !listed;
+}
+
+static NSString *SZBlockedHTML(NSURL *u) {
+    NSString *host = [[[u.host ?: @"" stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"] stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"] stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
+    return [NSString stringWithFormat:@"<!doctype html><html lang=\"pl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>Strona zablokowana</title></head><body style=\"margin:0;font:18px -apple-system,Helvetica,sans-serif;background:#13203a;color:#fff;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center\"><div style=\"padding:30px\">"
+            "<div style=\"font-size:72px\">🛡️</div><h1 style=\"font-size:26px\">Ta strona jest zablokowana</h1>"
+            "<p style=\"opacity:.8\">%@</p><p style=\"opacity:.8\">Strażnik nie pozwala jej otworzyć.<br>Poproś rodzica, jeśli jest potrzebna.</p></div></body></html>", host];
+}
+
+static NSURL *SZBlockedDataURL(NSURL *u) {
+    NSString *enc = [SZBlockedHTML(u) stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
+    enc = [enc stringByReplacingOccurrencesOfString:@"#" withString:@"%23"];
+    return [NSURL URLWithString:[@"data:text/html;charset=utf-8," stringByAppendingString:enc]];
+}
+
+%group Safari
+
+%hook TabDocument
+
+// Każde przejście na stronę (link, adres, przekierowanie, ramki) w Safari z iOS 8–10.
+- (void)webView:(id)webView decidePolicyForNavigationAction:(id)action decisionHandler:(void (^)(NSInteger))handler {
+    NSURL *u = [action respondsToSelector:@selector(request)] ? [[action request] URL] : nil;
+    if (u && SZWebBlocked(u)) {
+        handler(0); // WKNavigationActionPolicyCancel
+        id frame = [action respondsToSelector:@selector(targetFrame)] ? [action targetFrame] : nil;
+        BOOL main = !frame || ([frame respondsToSelector:@selector(isMainFrame)] && [frame isMainFrame]);
+        if (main && [webView respondsToSelector:@selector(loadHTMLString:baseURL:)]) ((id (*)(id, SEL, NSString *, NSURL *))objc_msgSend)(webView, @selector(loadHTMLString:baseURL:), SZBlockedHTML(u), nil);
+        return;
+    }
+    %orig;
+}
+
+// Adres wpisany w pasku albo otwarty z innej aplikacji.
+- (void)loadURL:(NSURL *)url userDriven:(BOOL)userDriven {
+    if ([url isKindOfClass:[NSURL class]] && SZWebBlocked(url)) { %orig(SZBlockedDataURL(url), userDriven); return; }
+    %orig;
+}
+
+%end
+
+%end // group Safari
+
 %ctor {
+    if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) {
+        %init(Safari);
+        return;
+    }
     gSessions = [NSMutableDictionary dictionary];
     gConfig = @{};
+    %init(SB);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
         (CFNotificationCallback)SZReload, CFSTR(SZ_NOTIFY), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 }

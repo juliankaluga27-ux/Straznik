@@ -26,6 +26,12 @@ register_shutdown_function(function () {
 
 require __DIR__ . '/lib.php';
 
+// Raport tygodniowy: po wysłaniu odpowiedzi, gdy zapytanie i tak łączyło się z bazą.
+register_shutdown_function(function () {
+    if (empty($GLOBALS['sz_pdo'])) return;
+    try { sz_weekly_reports($GLOBALS['sz_pdo']); } catch (Throwable $e) { /* panel działa dalej */ }
+});
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');

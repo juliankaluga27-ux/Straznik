@@ -25,6 +25,10 @@ Dziecko prosi na iPadzie o czas (do opiekunów) albo o dostęp (do admina).
 Opiekun z e-mailem wpisanym w zakładce Osoby dostaje mail i odpowiada w swoim panelu.
 Gdy żaden opiekun nie ma e-maila, mail idzie do admina.
 
+RAPORT TYGODNIOWY (od 1.6)
+W poniedziałek, przy pierwszym połączeniu iPada lub panelu z serwerem, admin dostaje mail
+z podsumowaniem poprzedniego tygodnia. Wyłączysz go w panelu: Ogólne → Raport tygodniowy.
+
 APLIKACJA NA TELEFON
 Strażnik Panel (AltStore/KSign): źródło https://juliankaluga27-ux.github.io/cydia-repo/altstore.json
 
