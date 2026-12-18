@@ -77,6 +77,14 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Nagrody za naukę w Skoku (od 1.7.0)
+
+Gdy dziecko uczy się w aplikacji Skok, Strażnik dolicza mu czas do dziennego limitu. Ustawienia są w Ogólne → Nagrody za naukę (Skok): minuty za lekcję (domyślnie 5), za zdany egzamin, czyli sprawdzian rozdziału (15), za skok, czyli zdany test „Przeskocz rozdział” (20), dodatek za bezbłędną lekcję i dzienny maksymalny limit nagród (60). Za powtórkę tej samej lekcji tego samego dnia nagrody domyślnie nie ma.
+
+Czas dostaje dziecko, które otworzyło Skok swoim kodem, albo dziecko wybrane w ustawieniach. Na iPadzie pojawia się „🎉 +5 min za lekcję w Skoku!” z głosem. W panelu widać zdobyte minuty i liczbę lekcji, a raport tygodniowy podsumowuje naukę.
+
+Jak to działa: Skok zapisuje zdarzenia w pliku `straznik-zdarzenia.json` w swoim folderze Dokumenty. Strażnik czyta go co 3 sekundy i odpisuje wynik w `straznik-nagrody.json`, żeby Skok mógł pokazać nagrodę. Zdarzenia starsze niż 36 godzin są pomijane, a każde liczy się raz. Wymaga wersji Skoku z obsługą Strażnika.
+
 ## Nowości w 1.6.0
 
 - **Ostrzeżenie przed końcem czasu.** 5 minut i 1 minutę przed końcem limitu albo dozwolonych godzin iPad pokazuje u góry napis i mówi, ile zostało. Wyłączysz to w zakładce Ogólne.
@@ -170,6 +178,7 @@ W panelu ustawisz też, kto może otwierać Cydię, i zlecisz usunięcie aplikac
 - Odblokowanie iPada odciskiem palca (Touch ID) zawsze otwiera tryb dziecka.
 - Ktoś, kto zna tryb bezpieczny Substrate albo ma dostęp przez SSH, może obejść blokadę.
 - Blokada stron działa tylko w Safari.
+- Plik zdarzeń Skoku da się zmienić menedżerem plików (np. Filza). Zablokuj Filzę kodem admina; dzienny limit nagród ogranicza skutki.
 
 ## Budowanie
 

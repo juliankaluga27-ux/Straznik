@@ -543,6 +543,9 @@ function sz_week_report(array $dev, array $cfg, array $history, array $days) {
         }
         $out .= "  Wyczerpany limit: " . $hit . ($hit == 1 ? " dzień" : " dni") . ", dodatkowy czas: " . sz_fmt_min($extra) . "\n";
         if ($streak !== null) $out .= "  Seria dobrych dni: " . $streak . "\n";
+        $learn = ['lesson' => 0, 'exam' => 0, 'skok' => 0, 'min' => 0];
+        foreach ($days as $d) foreach ($learn as $k => $v) $learn[$k] += (int)($history[$d][$pid]['learn'][$k] ?? 0);
+        if (array_sum($learn)) $out .= "  Nauka w Skoku: lekcje " . $learn['lesson'] . ", egzaminy " . $learn['exam'] . ", skoki " . $learn['skok'] . " – nagrody " . sz_fmt_min($learn['min']) . "\n";
     }
     $appSum = [];
     foreach ($days as $d) foreach ((array)($history[$d]['_apps'] ?? []) as $bid => $sec) $appSum[$bid] = ($appSum[$bid] ?? 0) + (int)$sec;

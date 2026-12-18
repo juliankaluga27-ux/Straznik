@@ -226,6 +226,13 @@ static NSDictionary *SZCloseDay(NSDictionary *u) {
         BOOL hitLimit = SZBool(hit[pid], NO);
         NSMutableDictionary *e = [@{ @"used": @(used), @"limit": @(limit), @"extra": @(extra) } mutableCopy];
         if (hitLimit) e[@"hit"] = @YES;
+        NSDictionary *lcnt = [u[@"learnCount"] isKindOfClass:[NSDictionary class]] ? u[@"learnCount"][pid] : nil;
+        NSInteger lmin = [u[@"learned"] isKindOfClass:[NSDictionary class]] ? SZInt(u[@"learned"][pid], 0) : 0;
+        if ([lcnt isKindOfClass:[NSDictionary class]] || lmin) {
+            NSMutableDictionary *l = [([lcnt isKindOfClass:[NSDictionary class]] ? lcnt : @{}) mutableCopy];
+            l[@"min"] = @(lmin);
+            e[@"learn"] = l;
+        }
         if (rank == 1 && limit > 0) {
             // Seria: kolejne dni korzystania z iPada bez wyczerpania limitu i bez dodatkowego czasu.
             if (sDays > 0) {
@@ -364,7 +371,7 @@ static double SZPersonAllowed(NSString *who, NSInteger sess) {
     NSInteger limit = SZPersonLimitToday(who, sess);
     if (limit == 0) return -1;
     return (MAX(0, limit) + SZInt(SZSub(@"levelBonus")[who], 0) + SZConfigBonus(@"people", who)
-            + SZInt(SZSub(@"bank")[who], 0) + SZInt(SZSub(@"streakBonus")[who], 0)) * 60.0;
+            + SZInt(SZSub(@"bank")[who], 0) + SZInt(SZSub(@"streakBonus")[who], 0) + SZInt(SZSub(@"learned")[who], 0)) * 60.0;
 }
 
 // Limity liczą się osobno dla każdej osoby (who). Admin (ranga 3) nie ma limitów.
@@ -1544,6 +1551,184 @@ static void SZSetAdminMode(BOOL on) {
 
 #pragma mark - Zegar
 
+#pragma mark - Nagrody za naukę (integracja ze Skokiem)
+
+// Skok zapisuje zdarzenia (lekcja, egzamin, skok) w pliku straznik-zdarzenia.json w swoim folderze Dokumenty.
+// Strażnik czyta go co kilka sekund, daje czas według ustawień admina i odpisuje wynik w straznik-nagrody.json.
+#define SZ_LEARN_EVENTS  @"straznik-zdarzenia.json"
+#define SZ_LEARN_RESULTS @"straznik-nagrody.json"
+#define SZ_LEARN_STATE   @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.learn.plist"
+#define SZ_LEARN_NOTIFY  "pl.juliankaluga.straznik/skok"
+
+static NSArray *gLearnDirs;            // [{dir, bid}]
+static CFAbsoluteTime gLearnDirsAt, gLearnCheckAt;
+static NSMutableDictionary *gLearnMtimes;
+
+static NSDictionary *SZLearnConfig(void) {
+    return [gConfig[@"learn"] isKindOfClass:[NSDictionary class]] ? gConfig[@"learn"] : @{};
+}
+
+// Foldery Dokumenty wszystkich zainstalowanych wersji Skoku (z Cydii: /var/mobile/Documents; z IPA: kontener aplikacji).
+static NSArray *SZLearnDirs(void) {
+    if (gLearnDirs && CFAbsoluteTimeGetCurrent() - gLearnDirsAt < 120) return gLearnDirs;
+    NSMutableArray *dirs = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    Class WS = NSClassFromString(@"LSApplicationWorkspace");
+    id ws = [WS respondsToSelector:@selector(defaultWorkspace)] ? [WS performSelector:@selector(defaultWorkspace)] : nil;
+    NSArray *apps = [ws respondsToSelector:@selector(allInstalledApplications)] ? [ws performSelector:@selector(allInstalledApplications)] : nil;
+    for (id proxy in apps) {
+        NSString *bid = [proxy respondsToSelector:@selector(applicationIdentifier)] ? [proxy performSelector:@selector(applicationIdentifier)] : nil;
+        if (![bid isKindOfClass:[NSString class]] || ![bid hasPrefix:@"pl.skok."]) continue;
+        NSURL *data = [proxy respondsToSelector:@selector(dataContainerURL)] ? [proxy performSelector:@selector(dataContainerURL)] : nil;
+        NSString *dir = [data isKindOfClass:[NSURL class]] && data.path.length && ![data.path isEqualToString:@"/var/mobile"]
+            ? [data.path stringByAppendingPathComponent:@"Documents"] : @"/var/mobile/Documents";
+        if ([seen containsObject:dir]) continue;
+        [seen addObject:dir];
+        [dirs addObject:@{ @"dir": dir, @"bid": bid }];
+    }
+    gLearnDirs = dirs;
+    gLearnDirsAt = CFAbsoluteTimeGetCurrent();
+    return dirs;
+}
+
+// Komu dać czas: dziecku, które otworzyło Skok swoim kodem, albo dziecku wybranemu przez admina, albo jedynemu dziecku.
+static NSString *SZLearnChild(NSString *bid) {
+    NSString *who = SZSessionWho(bid);
+    if (who && SZInt(SZPerson(gConfig, who)[@"rank"], 1) == 1) return who;
+    NSString *pid = SZLearnConfig()[@"pid"];
+    if ([pid isKindOfClass:[NSString class]] && pid.length && SZPerson(gConfig, pid)) return pid;
+    NSString *only = nil;
+    NSDictionary *people = [gConfig[@"people"] isKindOfClass:[NSDictionary class]] ? gConfig[@"people"] : @{};
+    for (NSString *p in people) {
+        if (SZInt(people[p][@"rank"], 1) != 1) continue;
+        if (only) return nil; // kilkoro dzieci i nikt nie wybrany – nie zgadujemy
+        only = p;
+    }
+    return only;
+}
+
+static NSString *SZLearnTypeName(NSString *type) {
+    if ([type isEqualToString:@"exam"]) return @"zdany egzamin";
+    if ([type isEqualToString:@"skok"]) return @"skok";
+    return @"lekcję";
+}
+
+// Wynik dla Skoku: zasady, ile dziś zdobyto i co Strażnik zrobił z każdym zdarzeniem.
+static void SZLearnWriteResults(NSString *dir, NSString *bid, NSDictionary *results) {
+    NSDictionary *lc = SZLearnConfig();
+    NSString *pid = SZLearnChild(bid);
+    BOOL on = SZBool(lc[@"enabled"], NO) && SZEnabled();
+    NSDictionary *out = @{
+        @"format": @"straznik-rewards-1",
+        @"updated": @(floor([[NSDate date] timeIntervalSince1970] * 1000)),
+        @"enabled": @(on),
+        @"child": pid ? SZPersonName(gConfig, pid) : @"",
+        @"rules": @{ @"lesson": @(MAX(0, SZInt(lc[@"lesson"], 5))), @"exam": @(MAX(0, SZInt(lc[@"exam"], 15))),
+                     @"skok": @(MAX(0, SZInt(lc[@"skok"], 20))), @"perfect": @(MAX(0, SZInt(lc[@"perfect"], 0))),
+                     @"repeat": @(SZBool(lc[@"repeat"], NO)) },
+        @"today": @{ @"day": SZToday(), @"earned": @(pid ? SZInt(SZSub(@"learned")[pid], 0) : 0), @"max": @(MAX(0, SZInt(lc[@"dailyMax"], 60))) },
+        @"results": results ?: @{}
+    };
+    NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+    if (json) [json writeToFile:[dir stringByAppendingPathComponent:SZ_LEARN_RESULTS] atomically:YES];
+}
+
+static void SZLearnProcess(BOOL force) {
+    NSMutableDictionary *state = [[NSDictionary dictionaryWithContentsOfFile:SZ_LEARN_STATE] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *seen = [state[@"seen"] isKindOfClass:[NSDictionary class]] ? [state[@"seen"] mutableCopy] : [NSMutableDictionary dictionary];
+    NSMutableDictionary *allResults = [state[@"results"] isKindOfClass:[NSDictionary class]] ? [state[@"results"] mutableCopy] : [NSMutableDictionary dictionary];
+    if (!gLearnMtimes) gLearnMtimes = [NSMutableDictionary dictionary];
+    NSDictionary *lc = SZLearnConfig();
+    BOOL on = SZBool(lc[@"enabled"], NO) && SZEnabled();
+    double nowMs = [[NSDate date] timeIntervalSince1970] * 1000.0;
+    BOOL changed = NO;
+    for (NSDictionary *d in SZLearnDirs()) {
+        NSString *dir = d[@"dir"], *bid = d[@"bid"];
+        NSString *path = [dir stringByAppendingPathComponent:SZ_LEARN_EVENTS];
+        NSDate *m = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL].fileModificationDate;
+        if (!m) continue;
+        if (!force && [gLearnMtimes[path] isEqual:m]) continue;
+        gLearnMtimes[path] = m;
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data.length > 512 * 1024) continue;
+        NSDictionary *file = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        NSArray *events = [file isKindOfClass:[NSDictionary class]] && [file[@"events"] isKindOfClass:[NSArray class]] ? file[@"events"] : @[];
+        NSString *pid = SZLearnChild(bid);
+        NSMutableArray *won = [NSMutableArray array];
+        NSInteger total = 0;
+        for (NSDictionary *e in events) {
+            if (![e isKindOfClass:[NSDictionary class]]) continue;
+            NSString *eid = [e[@"id"] isKindOfClass:[NSString class]] ? e[@"id"] : nil;
+            NSString *type = [e[@"type"] isKindOfClass:[NSString class]] ? e[@"type"] : nil;
+            if (!eid.length || eid.length > 80 || !type || seen[eid]) continue;
+            double at = [e[@"at"] respondsToSelector:@selector(doubleValue)] ? [e[@"at"] doubleValue] : 0;
+            seen[eid] = @(nowMs);
+            changed = YES;
+            NSString *status = @"ok";
+            NSInteger minutes = 0;
+            NSString *key = [e[@"key"] isKindOfClass:[NSString class]] ? [NSString stringWithFormat:@"%@:%@", e[@"course"] ?: @"", e[@"key"]] : nil;
+            NSInteger max = MAX(0, SZInt(lc[@"dailyMax"], 60));
+            NSInteger earned = pid ? SZInt(SZSub(@"learned")[pid], 0) : 0;
+            if (!on) status = @"off";
+            else if (!pid) status = @"nochild";
+            else if (at < nowMs - 36 * 3600 * 1000.0 || at > nowMs + 10 * 60 * 1000.0) status = @"old"; // tylko świeże zdarzenia
+            else if ([type isEqualToString:@"exam"] && !SZBool(e[@"passed"], YES)) status = @"failed";
+            else if (![@[@"lesson", @"exam", @"skok"] containsObject:type]) status = @"unknown";
+            else if (key && !SZBool(lc[@"repeat"], NO) && SZSub(@"learnDone")[[NSString stringWithFormat:@"%@|%@", pid, key]]) status = @"repeat";
+            else {
+                minutes = MAX(0, SZInt(lc[type], [type isEqualToString:@"exam"] ? 15 : [type isEqualToString:@"skok"] ? 20 : 5));
+                if (SZBool(e[@"perfect"], NO)) minutes += MAX(0, SZInt(lc[@"perfect"], 0));
+                if (max > 0) minutes = MIN(minutes, MAX(0, max - earned));
+                if (minutes <= 0) { minutes = 0; status = @"limit"; }
+                if (key) SZSub(@"learnDone")[[NSString stringWithFormat:@"%@|%@", pid, key]] = @YES;
+                NSMutableDictionary *cnt = [[SZSub(@"learnCount")[pid] isKindOfClass:[NSDictionary class]] ? SZSub(@"learnCount")[pid] : @{} mutableCopy];
+                cnt[type] = @(SZInt(cnt[type], 0) + 1);
+                SZSub(@"learnCount")[pid] = cnt;
+                if (minutes > 0) {
+                    SZSub(@"learned")[pid] = @(earned + minutes);
+                    total += minutes;
+                    [won addObject:type];
+                }
+                gUsageDirty = YES;
+            }
+            allResults[eid] = @{ @"minutes": @(minutes), @"status": status, @"at": @(floor(nowMs)) };
+        }
+        if (total > 0) {
+            NSString *what = won.count == 1 ? SZLearnTypeName(won[0]) : @"naukę";
+            NSString *txt = [NSString stringWithFormat:@"🎉 +%@ za %@ w Skoku!", SZFormatMinutes(total), what];
+            SZToast(txt);
+            SZSpeak([NSString stringWithFormat:@"Brawo! Plus %ld %@ za %@.", (long)total, SZMinutesWord(total), what]);
+            gLastSync = 0; // panel szybko zobaczy nagrodę
+        }
+        // Wyniki tylko dla zdarzeń z tego pliku.
+        NSMutableDictionary *mine = [NSMutableDictionary dictionary];
+        for (NSDictionary *e in events) {
+            NSString *eid = [e isKindOfClass:[NSDictionary class]] && [e[@"id"] isKindOfClass:[NSString class]] ? e[@"id"] : nil;
+            if (eid && allResults[eid]) mine[eid] = allResults[eid];
+        }
+        SZLearnWriteResults(dir, bid, mine);
+    }
+    if (changed) {
+        // Pamiętamy zdarzenia z ostatnich 3 dni.
+        for (NSString *k in [seen allKeys]) if ([seen[k] doubleValue] < nowMs - 3 * 86400 * 1000.0) { [seen removeObjectForKey:k]; [allResults removeObjectForKey:k]; }
+        state[@"seen"] = seen;
+        state[@"results"] = allResults;
+        [state writeToFile:SZ_LEARN_STATE atomically:YES];
+        if (gUsageDirty) SZSaveUsage();
+    }
+}
+
+static void SZLearnNotified(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, NSDictionary *info) {
+    dispatch_async(dispatch_get_main_queue(), ^{ SZLearnProcess(NO); });
+}
+
+static void SZLearnTick(void) {
+    double now = CFAbsoluteTimeGetCurrent();
+    if (now - gLearnCheckAt < 3) return;
+    gLearnCheckAt = now;
+    SZLearnProcess(NO);
+}
+
 static void SZTick(void) {
     double now = CFAbsoluteTimeGetCurrent();
     double dt = now - gLastTick;
@@ -1560,6 +1745,7 @@ static void SZTick(void) {
         if (gAdminMode) SZSetAdminMode(NO);
         return;
     }
+    SZLearnTick();
 
     if (locked) {
         // Ekran zablokowany: nic nie liczymy, odblokowania wygasają, tryb admina się kończy (chyba że admin wyłączył tę opcję).
@@ -1893,4 +2079,6 @@ static NSURL *SZBlockedDataURL(NSURL *u) {
     %init(SB);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
         (CFNotificationCallback)SZReload, CFSTR(SZ_NOTIFY), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+        (CFNotificationCallback)SZLearnNotified, CFSTR(SZ_LEARN_NOTIFY), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 }

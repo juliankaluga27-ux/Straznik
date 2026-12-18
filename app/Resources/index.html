@@ -241,10 +241,13 @@
     return b;
   }
   // Bank czasu i nagroda za serię (dziś, z iPada).
-  function carryFor(u, pid) { return int((u.bank || {})[pid], 0) + int((u.streakBonus || {})[pid], 0); }
+  function carryFor(u, pid) { return int((u.bank || {})[pid], 0) + int((u.streakBonus || {})[pid], 0) + int((u.learned || {})[pid], 0); }
   function carryNote(u, pid) {
-    var b = int((u.bank || {})[pid], 0), s = int((u.streakBonus || {})[pid], 0), p = [];
+    var b = int((u.bank || {})[pid], 0), s = int((u.streakBonus || {})[pid], 0), l = int((u.learned || {})[pid], 0), p = [];
+    var c = (u.learnCount || {})[pid] || {}, parts = [];
+    if (c.lesson) parts.push(c.lesson + ' lekc.'); if (c.exam) parts.push(c.exam + ' egz.'); if (c.skok) parts.push(c.skok + ' skok' + (c.skok > 1 ? 'i' : ''));
     if (b) p.push('🏦 bank +' + fmt(b)); if (s) p.push('🔥 nagroda +' + fmt(s));
+    if (l || parts.length) p.push('📚 Skok +' + fmt(l) + (parts.length ? ' (' + parts.join(', ') + ')' : ''));
     return p.join(' · ');
   }
   function streakOf(history, pid) {
@@ -1218,6 +1221,17 @@
       '<label class="row"><span>Ciekawostka dnia (na iPadzie i w panelu)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="facts"></label>' +
       '<label class="row"><span>Kod-niespodzianka (easter egg, włącza tryb admina)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="eggCode"></label>' +
       '<p class="muted">Aplikacje bez kodu nie mają limitu czasu. Dobry dzień w serii = dziecko korzystało z iPada, nie wyczerpało limitu i nie dostało dodatkowego czasu. Zmiany zapisuje pasek na dole.</p></div>';
+    var kidsOpt = people(S.cfg, 1).map(function (k) { return '<option value="' + esc(k.id) + '">' + esc(k.p.name) + '</option>'; }).join('');
+    h += '<div class="card"><h2>📚 Nagrody za naukę (Skok)</h2>' +
+      '<label class="row"><span>Dawaj czas za naukę w aplikacji Skok</span><input type="checkbox" data-kind="bool" data-def="0" data-path="learn|enabled"></label>' +
+      '<label class="row"><span>Dla kogo</span><select data-path="learn|pid"><option value="">Dziecko, które otworzyło Skok swoim kodem</option>' + kidsOpt + '</select></label>' +
+      '<label class="row"><span>Za ukończoną lekcję (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="5" data-path="learn|lesson"></label>' +
+      '<label class="row"><span>Za zdany egzamin – sprawdzian rozdziału (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="15" data-path="learn|exam"></label>' +
+      '<label class="row"><span>Za skok – zdany test „Przeskocz rozdział” (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="20" data-path="learn|skok"></label>' +
+      '<label class="row"><span>Dodatkowo za bezbłędną lekcję (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="0" data-path="learn|perfect"></label>' +
+      '<label class="row"><span>Najwięcej dziennie (min, 0 = bez limitu)</span><input class="short" type="number" min="0" data-kind="int" data-def="60" data-path="learn|dailyMax"></label>' +
+      '<label class="row"><span>Nagroda także za powtórkę tej samej lekcji tego dnia</span><input type="checkbox" data-kind="bool" data-def="0" data-path="learn|repeat"></label>' +
+      '<p class="muted">Czas dolicza się do dziennego limitu dziecka. Gdy dziecko ma kilkoro rodzeństwa, a Skok nie wymaga kodu, wybierz dziecko powyżej. Wymaga Skoku z obsługą Strażnika.</p></div>';
     var web = S.cfg.web || {}, wm = web.mode || 'off';
     h += '<div class="card"><h2>🌐 Strony w Safari</h2><div class="radios" id="webRadios">' +
       [['off', 'Bez blokady'], ['block', 'Blokuj strony z listy'], ['allow', 'Tylko strony z listy']].map(function (o) {
