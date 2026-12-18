@@ -1,3 +1,5 @@
+#import <spawn.h>
+#import <sys/wait.h>
 #import <objc/message.h>
 // Strażnik – kontrola rodzicielska dla iOS 9 (SpringBoard).
 // Blokada aplikacji kodem z 3 poziomami, limity czasu, godziny, przedłużanie czasu w granicach ustalonych przez admina.
@@ -103,6 +105,7 @@ typedef NS_ENUM(NSInteger, SZBlock) {
     SZBlockLevelLimit,
     SZBlockAppHours,
     SZBlockLevelHours,
+    SZBlockDay,         // opiekun albo admin zablokował na dziś (dziecko albo cały iPad)
 };
 
 typedef NS_ENUM(NSInteger, SZState) {
@@ -173,13 +176,29 @@ static NSDictionary *SZAppRule(NSString *bid) {
     return [d isKindOfClass:[NSDictionary class]] ? d : nil;
 }
 
+// Blokada na dziś z panelu: config.dayBlock = { day, all, people: { pid: … } }.
+static NSDictionary *SZDayBlock(void) {
+    NSDictionary *d = [gConfig[@"dayBlock"] isKindOfClass:[NSDictionary class]] ? gConfig[@"dayBlock"] : nil;
+    return [d[@"day"] isEqual:SZToday()] ? d : nil;
+}
+static BOOL SZDayBlockedAll(void) { return SZBool(SZDayBlock()[@"all"], NO); }
+static BOOL SZDayBlockedPerson(NSString *pid) {
+    NSDictionary *p = [SZDayBlock()[@"people"] isKindOfClass:[NSDictionary class]] ? SZDayBlock()[@"people"] : nil;
+    return pid && p[pid] && ![p[pid] isEqual:@NO];
+}
+// Przy blokadzie całego iPada działają tylko telefon, FaceTime, Ustawienia i Strażnik.
+static BOOL SZDayBlockExempt(NSString *bid) {
+    return [@[@"com.apple.mobilephone", @"com.apple.facetime", @"com.apple.Preferences", @"com.apple.springboard", @"pl.juliankaluga.straznik.app"] containsObject:bid ?: @""];
+}
+
 static NSInteger SZRequiredLevel(NSString *bid) {
     if (!bid || [bid isEqualToString:@"com.apple.springboard"]) return 0;
     if ([bid isEqualToString:@"pl.juliankaluga.straznik.app"]) return 0; // aplikacja Strażnik sama pyta o kod admina
     NSInteger def = MAX(0, MIN(3, SZInt(gConfig[@"defaultLevel"], 0)));
     NSDictionary *rule = SZAppRule(bid);
     NSInteger l = rule ? SZInt(rule[@"level"], -1) : -1;
-    if (l < 0) return def;
+    if (l < 0) l = def;
+    if (SZDayBlockedAll() && !SZDayBlockExempt(bid)) l = MAX(l, 2); // cały iPad na dziś: tylko kod opiekuna lub admina
     return MIN(3, l);
 }
 
@@ -378,6 +397,7 @@ static double SZPersonAllowed(NSString *who, NSInteger sess) {
 static SZBlock SZCheckBlock(NSString *bid, NSInteger sess, NSString *who) {
     if (sess >= 3) return SZBlockNone;
     if (SZRequiredLevel(bid) == 0) return SZBlockNone; // aplikacje bez kodu nie mają limitów czasu ani godzin
+    if (sess <= 1 && (SZDayBlockedAll() || SZDayBlockedPerson(who))) return SZBlockDay;
     double now = CFAbsoluteTimeGetCurrent();
     NSDictionary *rule = SZAppRule(bid);
     if (rule) {
@@ -691,6 +711,7 @@ static void SZHideOverlay(void) {
         case SZBlockLevelLimit: t = [NSString stringWithFormat:@"%@: dzisiejszy czas się skończył.", who]; break;
         case SZBlockAppHours:   t = [NSString stringWithFormat:@"„%@” jest teraz poza dozwolonymi godzinami.", app]; break;
         case SZBlockLevelHours: t = [NSString stringWithFormat:@"%@: teraz poza dozwolonymi godzinami.", who]; break;
+        case SZBlockDay: t = SZDayBlockedAll() ? @"iPad jest zablokowany na dziś." : [NSString stringWithFormat:@"%@: zablokowane na dziś przez rodzica.", who]; break;
         default: t = @"";
     }
     NSString *badges = (_who && _session == 1) ? SZBadges(_who) : @"";
@@ -1098,6 +1119,9 @@ static BOOL SZHasGuardians(void) {
             if (lvl < _session) { [self flash:@"Potrzebny kod co najmniej tego samego poziomu."]; return NO; }
             if (!SZBool(lv[@"canExtend"], NO)) { [self flash:@"Ten poziom nie może dodawać czasu."]; return NO; }
             return YES;
+        case SZBlockDay:
+            [self flash:@"Blokadę na dziś zdejmie opiekun albo admin w panelu."];
+            return NO;
         case SZBlockAppHours:
         case SZBlockLevelHours:
             if (block == SZBlockLevelHours && lvl < _session) { [self flash:@"Potrzebny kod co najmniej tego samego poziomu."]; return NO; }
@@ -1348,6 +1372,10 @@ static void SZWriteStatus(NSString *error) {
     [st writeToFile:SZ_REMOTE_STATUS_PATH atomically:YES];
 }
 
+static void SZCydiaAddToSync(NSMutableDictionary *body);
+static void SZCydiaSyncOK(void);
+static void SZProcessCommands(void);
+
 static void SZSync(void) {
     if (gSyncing) return;
     NSDictionary *remote = [NSDictionary dictionaryWithContentsOfFile:SZ_REMOTE_PATH];
@@ -1372,6 +1400,7 @@ static void SZSync(void) {
     NSDictionary *hist = [NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH];
     if (hist) body[@"history"] = hist; // do odznak w panelu
     body[@"apps"] = SZInstalledApps();
+    SZCydiaAddToSync(body);
     NSData *json = [NSJSONSerialization isValidJSONObject:body] ? [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL] : nil;
     if (!json) { SZWriteStatus(@"Nie udało się przygotować danych."); return; }
 
@@ -1410,6 +1439,8 @@ static void SZSync(void) {
                 m[@"rev"] = @(SZInt(r[@"rev"], SZInt(cfg[@"rev"], 0)));
                 if ([m writeToFile:SZ_CONFIG_PATH atomically:YES]) { gConfig = m; SZWriteWebRules(); SZProcessUninstalls(); }
             }
+            SZCydiaSyncOK();
+            SZProcessCommands();
             SZWriteStatus(nil);
         });
     }] resume];
@@ -1550,6 +1581,559 @@ static void SZSetAdminMode(BOOL on) {
 }
 
 #pragma mark - Zegar
+
+#pragma mark - Zdalna Cydia (instalowanie, aktualizacje, restart)
+
+// Panel dopisuje polecenia do config.commands = { cid: { action, pkg, term, at, by } }.
+// iPad wykonuje każde raz, wyniki trzyma w osobnym pliku i wysyła je w synchronizacji (nie w ustawieniach).
+#define SZ_CYDIA_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.cydia.plist"
+#define SZ_HELPER     "/usr/libexec/straznik/szhelper"
+#define SZ_APT_LOG    @"/var/mobile/Library/Logs/straznik-apt.log"
+#define SZ_SELF_PKG   @"pl.juliankaluga.straznik"
+
+extern char **environ;
+static NSMutableDictionary *gCydia;      // { results: {cid: …}, upgradable: [...], aptAt, autoAt, job: {...}, pkgHash }
+static BOOL gCmdBusy;
+static NSString *gCmdCurrent;
+
+static NSMutableDictionary *SZCydia(void) {
+    if (!gCydia) {
+        NSData *d = [NSData dataWithContentsOfFile:SZ_CYDIA_PATH];
+        id pl = d ? [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListMutableContainersAndLeaves format:NULL error:NULL] : nil;
+        gCydia = [pl isKindOfClass:[NSMutableDictionary class]] ? pl : [NSMutableDictionary dictionary];
+    }
+    return gCydia;
+}
+static void SZCydiaSave(void) { [SZCydia() writeToFile:SZ_CYDIA_PATH atomically:YES]; }
+static NSMutableDictionary *SZCydiaSub(NSString *k) {
+    NSMutableDictionary *d = SZCydia()[k];
+    if (![d isKindOfClass:[NSMutableDictionary class]]) { d = [d isKindOfClass:[NSDictionary class]] ? [d mutableCopy] : [NSMutableDictionary dictionary]; SZCydia()[k] = d; }
+    return d;
+}
+
+// Zainstalowane pakiety z bazy dpkg (czyta każdy, bez roota).
+static NSArray *SZInstalledPackages(void) {
+    NSString *text = [NSString stringWithContentsOfFile:@"/var/lib/dpkg/status" encoding:NSUTF8StringEncoding error:NULL];
+    if (!text) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *block in [text componentsSeparatedByString:@"\n\n"]) {
+        NSMutableDictionary *f = [NSMutableDictionary dictionary];
+        for (NSString *line in [block componentsSeparatedByString:@"\n"]) {
+            NSRange r = [line rangeOfString:@": "];
+            if (r.location == NSNotFound || [line hasPrefix:@" "]) continue;
+            NSString *k = [line substringToIndex:r.location];
+            if ([@[@"Package", @"Name", @"Version", @"Section", @"Status", @"Author"] containsObject:k]) f[k] = [line substringFromIndex:r.location + 2];
+        }
+        if (!f[@"Package"] || ![f[@"Status"] hasSuffix:@"installed"] || [f[@"Status"] rangeOfString:@"not-installed"].location != NSNotFound) continue;
+        if ([f[@"Status"] hasPrefix:@"deinstall"]) continue;
+        [out addObject:@{ @"id": f[@"Package"], @"name": f[@"Name"] ?: f[@"Package"], @"version": f[@"Version"] ?: @"", @"section": f[@"Section"] ?: @"" }];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"name"] caseInsensitiveCompare:b[@"name"]]; }];
+    return out;
+}
+
+// Dane do synchronizacji: lista pakietów (tylko gdy się zmieniła) i stan poleceń.
+static void SZCydiaAddToSync(NSMutableDictionary *body) {
+    NSArray *pk = SZInstalledPackages();
+    NSString *sig = [NSString stringWithFormat:@"%lu|%@", (unsigned long)pk.count, [[pk valueForKey:@"version"] componentsJoinedByString:@","]];
+    NSString *hash = SZHashPIN(sig);
+    if (![SZCydia()[@"pkgHash"] isEqual:hash] || !SZCydia()[@"pkgSent"]) {
+        body[@"packages"] = pk;
+        SZCydia()[@"pkgHashPending"] = hash;
+    }
+    NSMutableDictionary *c = [NSMutableDictionary dictionary];
+    c[@"results"] = SZCydiaSub(@"results");
+    if (SZCydia()[@"upgradable"]) c[@"upgradable"] = SZCydia()[@"upgradable"];
+    if (SZCydia()[@"aptAt"]) c[@"aptAt"] = SZCydia()[@"aptAt"];
+    if (SZCydia()[@"autoAt"]) c[@"autoAt"] = SZCydia()[@"autoAt"];
+    c[@"helper"] = @(access(SZ_HELPER, X_OK) == 0);
+    c[@"apt"] = @(access("/usr/bin/apt-get", X_OK) == 0);
+    c[@"busy"] = @(gCmdBusy);
+    body[@"cydia"] = c;
+}
+static void SZCydiaSyncOK(void) {
+    if (SZCydia()[@"pkgHashPending"]) {
+        SZCydia()[@"pkgHash"] = SZCydia()[@"pkgHashPending"];
+        SZCydia()[@"pkgSent"] = @YES;
+        [SZCydia() removeObjectForKey:@"pkgHashPending"];
+        SZCydiaSave();
+    }
+}
+
+#pragma mark Czarny ekran „Cydia pracuje”
+
+@interface SZWorkWindow : UIWindow
+@property (strong) UILabel *title, *detail, *line;
+@end
+@implementation SZWorkWindow
+@end
+static SZWorkWindow *gWork;
+
+static void SZWorkShow(NSString *detail) {
+    if (!gWork) {
+        gWork = [[SZWorkWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+        gWork.windowLevel = UIWindowLevelStatusBar + 300;
+        gWork.backgroundColor = [UIColor blackColor];
+        gWork.rootViewController = [SZBannerController new];
+        UIView *v = gWork.rootViewController.view;
+        v.backgroundColor = [UIColor blackColor];
+        CGRect b = v.bounds;
+        UILabel *icon = [[UILabel alloc] initWithFrame:CGRectMake(0, b.size.height / 2 - 170, b.size.width, 80)];
+        icon.text = @"📦"; icon.font = [UIFont systemFontOfSize:64]; icon.textAlignment = NSTextAlignmentCenter;
+        icon.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [v addSubview:icon];
+        gWork.title = [[UILabel alloc] initWithFrame:CGRectMake(20, b.size.height / 2 - 80, b.size.width - 40, 44)];
+        gWork.title.text = @"Cydia pracuje…";
+        gWork.title.font = [UIFont boldSystemFontOfSize:30];
+        gWork.title.textColor = [UIColor whiteColor];
+        gWork.detail = [[UILabel alloc] initWithFrame:CGRectMake(20, b.size.height / 2 - 30, b.size.width - 40, 50)];
+        gWork.detail.font = [UIFont systemFontOfSize:18];
+        gWork.detail.textColor = [UIColor colorWithWhite:0.8 alpha:1];
+        gWork.detail.numberOfLines = 2;
+        UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+        sp.center = CGPointMake(b.size.width / 2, b.size.height / 2 + 50);
+        sp.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [sp startAnimating];
+        [v addSubview:sp];
+        gWork.line = [[UILabel alloc] initWithFrame:CGRectMake(20, b.size.height / 2 + 100, b.size.width - 40, 40)];
+        gWork.line.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];
+        gWork.line.textColor = [UIColor colorWithWhite:0.5 alpha:1];
+        gWork.line.numberOfLines = 2;
+        UILabel *warn = [[UILabel alloc] initWithFrame:CGRectMake(20, b.size.height - 70, b.size.width - 40, 30)];
+        warn.text = @"Nie wyłączaj iPada. Strażnik instaluje zmiany zlecone przez admina.";
+        warn.font = [UIFont systemFontOfSize:14];
+        warn.textColor = [UIColor colorWithWhite:0.6 alpha:1];
+        warn.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+        warn.textAlignment = NSTextAlignmentCenter;
+        for (UILabel *l in @[gWork.title, gWork.detail, gWork.line]) {
+            l.textAlignment = NSTextAlignmentCenter;
+            l.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+            [v addSubview:l];
+        }
+        [v addSubview:warn];
+    }
+    gWork.detail.text = detail;
+    gWork.line.text = @"";
+    gWork.hidden = NO;
+}
+static void SZWorkLine(NSString *line) { if (gWork && !gWork.hidden) gWork.line.text = line; }
+static void SZWorkHide(void) { gWork.hidden = YES; }
+
+#pragma mark Odliczanie do restartu (wstrzymać może tylko kod admina)
+
+static void SZRunHelper(NSArray *args, void (^line)(NSString *), void (^done)(int, NSString *));
+
+@interface SZRestartWindow : UIWindow
+@end
+@implementation SZRestartWindow
+@end
+
+@interface SZRestartController : SZBannerController
+@property (assign) NSInteger left;
+@property (assign) BOOL reboot;
+@property (copy) NSString *cid;
+@property (strong) NSTimer *timer;
+@property (strong) UILabel *count, *info, *dots, *msg;
+@property (strong) UIView *pad;
+@property (strong) NSMutableString *entry;
+@end
+
+static SZRestartWindow *gRestart;
+static void SZCommandNote(NSString *cid, NSString *note);
+
+@implementation SZRestartController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.94];
+    self.entry = [NSMutableString string];
+    CGRect b = self.view.bounds;
+    CGFloat cx = b.size.width / 2;
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(20, 60, b.size.width - 40, 40)];
+    t.text = self.reboot ? @"🔄 Restart iPada" : @"🔄 Restart SpringBoardu";
+    t.font = [UIFont boldSystemFontOfSize:28];
+    self.count = [[UILabel alloc] initWithFrame:CGRectMake(cx - 80, 110, 160, 110)];
+    self.count.font = [UIFont boldSystemFontOfSize:96];
+    self.info = [[UILabel alloc] initWithFrame:CGRectMake(20, 225, b.size.width - 40, 60)];
+    self.info.text = @"Strażnik wprowadził zmiany zlecone przez admina. Za chwilę wszystkie aplikacje zostaną zamknięte.";
+    self.info.font = [UIFont systemFontOfSize:17];
+    self.info.numberOfLines = 3;
+    for (UILabel *l in @[t, self.count, self.info]) {
+        l.textColor = [UIColor whiteColor];
+        l.textAlignment = NSTextAlignmentCenter;
+        l.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleWidth;
+        [self.view addSubview:l];
+    }
+    UIButton *stop = [UIButton buttonWithType:UIButtonTypeSystem];
+    stop.frame = CGRectMake(cx - 150, 300, 300, 50);
+    [stop setTitle:@"Wstrzymaj – kod admina" forState:UIControlStateNormal];
+    stop.titleLabel.font = [UIFont boldSystemFontOfSize:19];
+    stop.layer.cornerRadius = 12;
+    stop.backgroundColor = [UIColor colorWithWhite:1 alpha:0.15];
+    [stop setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    stop.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    [stop addTarget:self action:@selector(showPad) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:stop];
+
+    self.pad = [[UIView alloc] initWithFrame:CGRectMake(cx - 130, 360, 260, 360)];
+    self.pad.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    self.pad.hidden = YES;
+    self.dots = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 260, 36)];
+    self.dots.textColor = [UIColor whiteColor];
+    self.dots.font = [UIFont boldSystemFontOfSize:26];
+    self.dots.textAlignment = NSTextAlignmentCenter;
+    [self.pad addSubview:self.dots];
+    self.msg = [[UILabel alloc] initWithFrame:CGRectMake(0, 34, 260, 22)];
+    self.msg.textColor = [UIColor colorWithRed:1 green:0.5 blue:0.5 alpha:1];
+    self.msg.font = [UIFont systemFontOfSize:14];
+    self.msg.textAlignment = NSTextAlignmentCenter;
+    [self.pad addSubview:self.msg];
+    NSArray *keys = @[@"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9", @"⌫", @"0", @"OK"];
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        UIButton *k = [UIButton buttonWithType:UIButtonTypeSystem];
+        NSUInteger row = i / 3, col = i - row * 3;
+        k.frame = CGRectMake(col * 88, 62 + row * 74, 80, 66);
+        [k setTitle:keys[i] forState:UIControlStateNormal];
+        k.titleLabel.font = [UIFont systemFontOfSize:28];
+        [k setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        k.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+        k.layer.cornerRadius = 33;
+        [k addTarget:self action:@selector(key:) forControlEvents:UIControlEventTouchUpInside];
+        [self.pad addSubview:k];
+    }
+    [self.view addSubview:self.pad];
+    [self render];
+}
+- (void)start {
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+}
+- (void)render {
+    self.count.text = [NSString stringWithFormat:@"%ld", (long)self.left];
+    NSMutableString *d = [NSMutableString string];
+    for (NSUInteger i = 0; i < self.entry.length; i++) [d appendString:@"● "];
+    self.dots.text = d.length ? d : @"Kod admina";
+}
+- (void)showPad { self.pad.hidden = NO; }
+- (void)key:(UIButton *)b {
+    NSString *k = [b titleForState:UIControlStateNormal];
+    self.msg.text = @"";
+    if ([k isEqualToString:@"⌫"]) { if (self.entry.length) [self.entry deleteCharactersInRange:NSMakeRange(self.entry.length - 1, 1)]; }
+    else if ([k isEqualToString:@"OK"]) {
+        NSString *h = SZHashPIN(self.entry);
+        NSDictionary *pins = gConfig[@"pins"];
+        if (h && ([h isEqual:pins[@"3"]] || [h isEqual:pins[@"mode"]])) { [self cancelRestart]; return; }
+        self.msg.text = @"Zły kod";
+        [self.entry setString:@""];
+    } else if (self.entry.length < 8) [self.entry appendString:k];
+    [self render];
+}
+- (void)cancelRestart {
+    [self.timer invalidate];
+    SZCommandNote(self.cid, @"Restart wstrzymany kodem admina na iPadzie.");
+    gRestart.hidden = YES;
+    gRestart = nil;
+    SZToast(@"⏸ Restart wstrzymany. Zmiany zadziałają po następnym restarcie.");
+}
+- (void)tick {
+    self.left--;
+    [self render];
+    if (self.left > 0) return;
+    [self.timer invalidate];
+    self.info.text = self.reboot ? @"Uruchamiam iPada ponownie…" : @"Uruchamiam SpringBoard ponownie…";
+    SZGoHome(); // wyjście z aplikacji
+    BOOL reboot = self.reboot;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SZRunHelper(@[reboot ? @"reboot" : @"respring"], nil, ^(int code, NSString *o) {
+            if (!reboot) exit(0); // gdy pomocnik nie zadziałał – SpringBoard i tak uruchomi się ponownie
+        });
+    });
+}
+@end
+
+// 15 sekund odliczania, potem wyjście z aplikacji i restart. Zatrzymać może tylko kod admina.
+static void SZRestartCountdown(NSString *cid, BOOL reboot) {
+    if (gRestart) return;
+    gRestart = [[SZRestartWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    gRestart.windowLevel = UIWindowLevelStatusBar + 320;
+    SZRestartController *c = [SZRestartController new];
+    c.left = 15;
+    c.reboot = reboot;
+    c.cid = cid;
+    gRestart.rootViewController = c;
+    gRestart.hidden = NO;
+    [gRestart makeKeyAndVisible];
+    [c start];
+    SZSpeak(reboot ? @"Za piętnaście sekund iPad uruchomi się ponownie." : @"Za piętnaście sekund Strażnik uruchomi ekran główny ponownie.");
+}
+
+#pragma mark Pomocnik i polecenia
+
+// Uruchamia pomocnika (root) w tle; wyjście linia po linii i na końcu kod wyjścia z całym tekstem.
+static void SZRunHelper(NSArray *args, void (^line)(NSString *), void (^done)(int, NSString *)) {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        int fds[2];
+        if (pipe(fds)) { dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(127, @"Nie udało się uruchomić pomocnika."); }); return; }
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+        posix_spawn_file_actions_adddup2(&fa, fds[1], 2);
+        posix_spawn_file_actions_addclose(&fa, fds[0]);
+        NSUInteger n = args.count;
+        char **argv = calloc(n + 2, sizeof(char *));
+        argv[0] = strdup(SZ_HELPER);
+        for (NSUInteger i = 0; i < n; i++) argv[i + 1] = strdup([args[i] UTF8String]);
+        pid_t pid = 0;
+        int rc = posix_spawn(&pid, SZ_HELPER, &fa, NULL, argv, environ);
+        posix_spawn_file_actions_destroy(&fa);
+        close(fds[1]);
+        for (NSUInteger i = 0; i < n + 1; i++) free(argv[i]);
+        free(argv);
+        if (rc != 0) {
+            close(fds[0]);
+            dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(127, @"Brak pomocnika Strażnika – przeinstaluj Strażnika w Cydii."); });
+            return;
+        }
+        if (pid > 0 && [args.firstObject length] && ![@[@"search", @"upgradable", @"respring", @"reboot"] containsObject:args.firstObject]) {
+            pid_t p = pid;
+            dispatch_async(dispatch_get_main_queue(), ^{ SZCydiaSub(@"job")[@"pid"] = @(p); SZCydiaSave(); });
+        }
+        NSMutableData *all = [NSMutableData data];
+        NSMutableString *partial = [NSMutableString string];
+        char buf[4096];
+        ssize_t r;
+        while ((r = read(fds[0], buf, sizeof buf)) > 0) {
+            [all appendBytes:buf length:r];
+            if (all.length > 400000) [all replaceBytesInRange:NSMakeRange(0, all.length - 300000) withBytes:NULL length:0];
+            NSString *chunk = [[NSString alloc] initWithBytes:buf length:r encoding:NSUTF8StringEncoding] ?: @"";
+            [partial appendString:chunk];
+            NSArray *lines = [partial componentsSeparatedByString:@"\n"];
+            if (lines.count > 1) {
+                NSString *last = lines[lines.count - 2];
+                [partial setString:lines.lastObject];
+                if (line && last.length) dispatch_async(dispatch_get_main_queue(), ^{ line(last); });
+            }
+        }
+        close(fds[0]);
+        int st = 0;
+        waitpid(pid, &st, 0);
+        int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+        NSString *text = [[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:all encoding:NSISOLatin1StringEncoding] ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(code, text); });
+    });
+}
+
+// Kolejne kroki pomocnika; przerywa na pierwszym błędzie.
+static void SZRunStepsFrom(NSArray *steps, NSUInteger i, NSMutableString *acc, void (^line)(NSString *), void (^done)(int, NSString *)) {
+    if (i >= steps.count) { done(0, acc); return; }
+    SZRunHelper(steps[i], line, ^(int code, NSString *o) {
+        [acc appendString:o];
+        if (code != 0) { done(code, acc); return; }
+        SZRunStepsFrom(steps, i + 1, acc, line, done);
+    });
+}
+static void SZRunSteps(NSArray *steps, void (^line)(NSString *), void (^done)(int, NSString *)) {
+    SZRunStepsFrom(steps, 0, [NSMutableString string], line, done);
+}
+
+static NSArray *SZParseUpgradable(NSString *o) {
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSString *l in [o componentsSeparatedByString:@"\n"]) {
+        if (![l hasPrefix:@"Inst "]) continue;
+        NSArray *p = [l componentsSeparatedByString:@" "];
+        if (p.count < 3) continue;
+        NSString *from = @"", *to = @"";
+        NSRange a = [l rangeOfString:@"["], b = [l rangeOfString:@"]"];
+        if (a.location != NSNotFound && b.location != NSNotFound && b.location > a.location) from = [l substringWithRange:NSMakeRange(a.location + 1, b.location - a.location - 1)];
+        NSRange c = [l rangeOfString:@"("];
+        if (c.location != NSNotFound) {
+            NSString *rest = [l substringFromIndex:c.location + 1];
+            NSRange sp = [rest rangeOfString:@" "];
+            to = sp.location != NSNotFound ? [rest substringToIndex:sp.location] : rest;
+        }
+        [list addObject:@{ @"id": p[1], @"from": from, @"to": to }];
+    }
+    return list;
+}
+
+static BOOL SZOutputChanged(NSString *o) {
+    return [o rangeOfString:@"Setting up "].location != NSNotFound || [o rangeOfString:@"Removing "].location != NSNotFound
+        || [o rangeOfString:@"Unpacking "].location != NSNotFound;
+}
+
+static NSString *SZTail(NSString *s, NSUInteger n) { return s.length > n ? [@"…" stringByAppendingString:[s substringFromIndex:s.length - n]] : s; }
+
+static double SZNowUnix(void) { return [[NSDate date] timeIntervalSince1970]; }
+
+static void SZCommandResult(NSString *cid, NSDictionary *fields) {
+    NSMutableDictionary *res = SZCydiaSub(@"results");
+    NSMutableDictionary *r = [res[cid] isKindOfClass:[NSDictionary class]] ? [res[cid] mutableCopy] : [NSMutableDictionary dictionary];
+    [r addEntriesFromDictionary:fields];
+    res[cid] = r;
+    // Najwyżej 25 ostatnich wyników.
+    if (res.count > 25) {
+        NSArray *keys = [[res allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            return [@([res[a][@"started"] doubleValue]) compare:@([res[b][@"started"] doubleValue])];
+        }];
+        for (NSUInteger i = 0; i + 25 < keys.count; i++) [res removeObjectForKey:keys[i]];
+    }
+    SZCydiaSave();
+    gLastSync = 0; // panel zobaczy wynik przy najbliższym takcie
+}
+static void SZCommandNote(NSString *cid, NSString *note) { if (cid) SZCommandResult(cid, @{ @"note": note }); }
+
+static void SZRunUicache(void (^done)(void)) {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        pid_t pid = 0;
+        char *argv[] = { "/usr/bin/uicache", NULL };
+        if (access(argv[0], X_OK) == 0 && posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) == 0) { int st; waitpid(pid, &st, 0); }
+        dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(); });
+    });
+}
+
+static NSString *SZCommandTitle(NSDictionary *c) {
+    NSString *a = c[@"action"], *pkg = [c[@"pkg"] isKindOfClass:[NSString class]] ? c[@"pkg"] : @"";
+    if ([a isEqual:@"install"]) return [NSString stringWithFormat:@"Instalowanie: %@", pkg];
+    if ([a isEqual:@"remove"]) return [NSString stringWithFormat:@"Usuwanie: %@", pkg];
+    if ([a isEqual:@"upgrade"]) return @"Aktualizowanie wszystkich pakietów";
+    if ([a isEqual:@"upgrade_self"] || [a isEqual:@"auto"]) return @"Aktualizowanie Strażnika";
+    return @"Odświeżanie źródeł";
+}
+
+static void SZFinishPackageJob(NSString *cid, int code, NSString *o);
+
+// Wykonuje jedno polecenie z panelu.
+static void SZStartCommand(NSString *cid, NSDictionary *c) {
+    NSString *a = [c[@"action"] isKindOfClass:[NSString class]] ? c[@"action"] : @"";
+    NSString *pkg = [c[@"pkg"] isKindOfClass:[NSString class]] ? [c[@"pkg"] lowercaseString] : @"";
+    gCmdBusy = YES;
+    gCmdCurrent = cid;
+    SZCommandResult(cid, @{ @"action": a, @"status": @"running", @"started": @(SZNowUnix()) });
+    void (^finish)(int, NSString *, NSDictionary *) = ^(int code, NSString *o, NSDictionary *extra) {
+        NSMutableDictionary *f = [@{ @"status": code == 0 ? @"done" : @"error", @"code": @(code), @"finished": @(SZNowUnix()), @"log": SZTail(o, 4000) } mutableCopy];
+        if (extra) [f addEntriesFromDictionary:extra];
+        SZCommandResult(cid, f);
+        gCmdBusy = NO;
+        gCmdCurrent = nil;
+    };
+    if ([a isEqual:@"respring"] || [a isEqual:@"reboot"]) {
+        finish(0, @"", @{ @"restart": a });
+        SZRestartCountdown(cid, [a isEqual:@"reboot"]);
+        return;
+    }
+    if ([a isEqual:@"uicache"]) { SZRunUicache(^{ finish(0, @"uicache gotowe.", nil); }); return; }
+    if ([a isEqual:@"search"]) {
+        NSString *term = [c[@"term"] isKindOfClass:[NSString class]] ? c[@"term"] : @"";
+        SZRunHelper(@[@"search", term], nil, ^(int code, NSString *o) { finish(code, o, nil); });
+        return;
+    }
+    if ([a isEqual:@"update"]) {
+        SZRunSteps(@[@[@"update"], @[@"upgradable"]], nil, ^(int code, NSString *o) {
+            if (code == 0) { SZCydia()[@"upgradable"] = SZParseUpgradable(o); SZCydia()[@"aptAt"] = @(SZNowUnix()); SZCydiaSave(); }
+            finish(code, o, nil);
+        });
+        return;
+    }
+    NSArray *steps = nil;
+    if ([a isEqual:@"install"] && pkg.length) steps = @[@[@"install", pkg]];
+    else if ([a isEqual:@"remove"] && pkg.length) steps = @[@[@"remove", pkg]];
+    else if ([a isEqual:@"upgrade"]) steps = @[@[@"update"], @[@"upgrade"]];
+    else if ([a isEqual:@"upgrade_self"] || [a isEqual:@"auto"]) steps = @[@[@"update"], @[@"install", SZ_SELF_PKG]];
+    if (!steps) { finish(64, @"Nieznane polecenie.", nil); return; }
+    // Zmiany pakietów: czarny ekran, wyjście z aplikacji, potem restart z odliczaniem.
+    SZGoHome();
+    SZWorkShow(SZCommandTitle(c));
+    SZCydiaSub(@"job")[@"cid"] = cid;
+    SZCydiaSub(@"job")[@"started"] = @(SZNowUnix());
+    SZCydiaSave();
+    SZRunSteps(steps, ^(NSString *l) { SZWorkLine(l); }, ^(int code, NSString *o) {
+        finish(code, o, nil);
+        gCmdBusy = YES; // jeszcze uicache i restart
+        SZFinishPackageJob(cid, code, o);
+    });
+}
+
+// Po instalacji: lista pakietów, ikony (uicache) i – gdy coś się zmieniło – restart z odliczaniem.
+static void SZFinishPackageJob(NSString *cid, int code, NSString *o) {
+    [SZCydia() removeObjectForKey:@"job"];
+    [SZCydia() removeObjectForKey:@"pkgSent"];
+    SZCydiaSave();
+    BOOL changed = SZOutputChanged(o);
+    if (!changed) {
+        SZWorkHide();
+        gCmdBusy = NO;
+        SZToast(code == 0 ? @"✅ Cydia: nic do zmiany." : @"⚠️ Cydia: błąd – szczegóły w panelu.");
+        return;
+    }
+    SZWorkLine(@"Odświeżanie ikon…");
+    SZRunUicache(^{
+        SZWorkHide();
+        gCmdBusy = NO;
+        SZCommandResult(cid, @{ @"restart": @"respring" });
+        SZRestartCountdown(cid, NO);
+    });
+}
+
+// Polecenia z panelu, których iPad jeszcze nie wykonał (każde raz, najstarsze pierwsze, ważne 3 dni).
+static void SZProcessCommands(void) {
+    if (gCmdBusy || gRestart) return;
+    NSDictionary *cmds = [gConfig[@"commands"] isKindOfClass:[NSDictionary class]] ? gConfig[@"commands"] : nil;
+    if (!cmds.count) return;
+    NSMutableDictionary *res = SZCydiaSub(@"results");
+    NSString *best = nil;
+    double bestAt = 0, now = SZNowUnix();
+    for (NSString *cid in cmds) {
+        NSDictionary *c = cmds[cid];
+        if (![c isKindOfClass:[NSDictionary class]] || res[cid] || cid.length > 24) continue;
+        double at = [c[@"at"] respondsToSelector:@selector(doubleValue)] ? [c[@"at"] doubleValue] : 0;
+        if (at < now - 3 * 86400) { SZCommandResult(cid, @{ @"status": @"expired", @"started": @(now) }); continue; }
+        if (!best || at < bestAt) { best = cid; bestAt = at; }
+    }
+    if (best) SZStartCommand(best, cmds[best]);
+}
+
+// Po restarcie SpringBoardu: dokończ przerwane zadanie (pomocnik działa dalej jako osobny proces).
+static void SZResumeJob(void) {
+    NSDictionary *job = [SZCydia()[@"job"] isKindOfClass:[NSDictionary class]] ? SZCydia()[@"job"] : nil;
+    NSString *cid = job[@"cid"];
+    if (!cid) return;
+    pid_t pid = (pid_t)SZInt(job[@"pid"], 0);
+    if (pid > 0 && kill(pid, 0) == 0) {
+        gCmdBusy = YES;
+        SZWorkShow(@"Kończenie instalacji po restarcie…");
+        NSString *log = [NSString stringWithContentsOfFile:SZ_APT_LOG encoding:NSUTF8StringEncoding error:NULL];
+        SZWorkLine([[log componentsSeparatedByString:@"\n"] lastObject]);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SZResumeJob(); });
+        return;
+    }
+    NSString *log = [NSString stringWithContentsOfFile:SZ_APT_LOG encoding:NSUTF8StringEncoding error:NULL] ?: @"";
+    int code = [log rangeOfString:@"\nE: "].location != NSNotFound || [log hasPrefix:@"E: "] || [log rangeOfString:@"BŁĄD"].location != NSNotFound ? 1 : 0;
+    SZCommandResult(cid, @{ @"status": code ? @"error" : @"done", @"finished": @(SZNowUnix()), @"log": SZTail(log, 4000), @"note": @"Dokończone po restarcie SpringBoardu." });
+    SZFinishPackageJob(cid, code, log);
+}
+
+// Autoaktualizacja Strażnika: co 6 godzin, gdy nikt nie używa aplikacji (ekran główny albo zablokowany).
+static void SZAutoUpdateTick(BOOL idle) {
+    if (!SZBool(gConfig[@"autoUpdate"], NO) || gCmdBusy || gRestart || !idle) return;
+    double now = SZNowUnix();
+    if (now - [SZCydia()[@"autoAt"] doubleValue] < 6 * 3600) return;
+    if (access(SZ_HELPER, X_OK) != 0) return;
+    SZCydia()[@"autoAt"] = @(now);
+    SZCydiaSave();
+    gCmdBusy = YES;
+    SZRunSteps(@[@[@"update"], @[@"upgradable"]], nil, ^(int code, NSString *o) {
+        gCmdBusy = NO;
+        if (code != 0) return;
+        NSArray *up = SZParseUpgradable(o);
+        SZCydia()[@"upgradable"] = up;
+        SZCydia()[@"aptAt"] = @(SZNowUnix());
+        SZCydiaSave();
+        for (NSDictionary *p in up) {
+            if (![p[@"id"] isEqual:SZ_SELF_PKG]) continue;
+            NSString *cid = [NSString stringWithFormat:@"auto%lx", (unsigned long)now];
+            SZStartCommand(cid, @{ @"action": @"auto", @"to": p[@"to"] ?: @"" });
+            return;
+        }
+    });
+}
 
 #pragma mark - Nagrody za naukę (integracja ze Skokiem)
 
@@ -1740,6 +2324,16 @@ static void SZTick(void) {
     BOOL locked = [lsm respondsToSelector:@selector(isUILocked)] && [lsm isUILocked];
     // Pobieranie ustawień z panelu co 10 minut (zmiany zrobione na iPadzie wysyłają się od razu).
     if (now - gLastSync > SZSyncInterval(gConfig)) SZSync();
+    {
+        static double lastCydiaCheck;
+        if (now - lastCydiaCheck > 30) {
+            lastCydiaCheck = now;
+            id sbApp = [UIApplication sharedApplication];
+            SBApplication *front = [sbApp respondsToSelector:@selector(_accessibilityFrontMostApplication)] ? [sbApp _accessibilityFrontMostApplication] : nil;
+            SZProcessCommands();
+            SZAutoUpdateTick(locked || !front);
+        }
+    }
     if (!SZEnabled()) {
         SZHideOverlay();
         if (gAdminMode) SZSetAdminMode(NO);
@@ -1963,6 +2557,14 @@ static SZTimerTarget *gTimerTarget;
     SZEnsureDay();
     SZWriteState();
     SZProcessUninstalls();
+    // Dokończ zadanie Cydii przerwane restartem i zapisz, że restart się odbył.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSMutableDictionary *res = SZCydiaSub(@"results");
+        for (NSString *cid in [res allKeys]) {
+            if (res[cid][@"restart"] && !res[cid][@"restartedAt"]) SZCommandResult(cid, @{ @"restartedAt": @(SZNowUnix()) });
+        }
+        SZResumeJob();
+    });
     if (!gTimerTarget) {
         gTimerTarget = [SZTimerTarget new];
         NSTimer *t = [NSTimer timerWithTimeInterval:0.5 target:gTimerTarget selector:@selector(fire:) userInfo:nil repeats:YES];

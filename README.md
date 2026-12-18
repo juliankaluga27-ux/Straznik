@@ -77,6 +77,21 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Nowości w 1.8.0
+
+### −5 minut i blokada na dziś
+- W zakładce Dzisiaj każde dziecko ma przyciski **−5 min** i **⛔ Blokada na dziś**. Blokada zatrzymuje wszystkie aplikacje wymagające kodu dziecka do końca dnia.
+- **⛔ Cały iPad na dziś** zostawia tylko telefon, FaceTime, Ustawienia i Strażnika. Reszta wymaga kodu opiekuna albo admina.
+- Opiekun ma te same przyciski w swoim panelu, jeśli w zakładce Uprawnienia ma włączone „Może odejmować czas i blokować dziecko na dziś” (domyślnie włączone). Odejmowanie nie zużywa jego limitu dodawania czasu.
+
+### Zdalna Cydia (zakładka Cydia)
+- **Odśwież źródła** pokazuje dostępne aktualizacje. Dostępne są też **Aktualizuj Strażnika**, **Aktualizuj wszystko**, instalowanie pakietu po identyfikatorze albo z wyszukiwania w źródłach Cydii oraz usuwanie zainstalowanych pakietów. Pakietów systemowych i Strażnika nie da się usunąć zdalnie.
+- **Restart SpringBoardu** i **Restart iPada**. Przy jailbreaku półuwiązanym (np. Phoenix na iOS 9.3.5) po restarcie iPada trzeba ponownie zrobić jailbreak.
+- **Autoaktualizacja Strażnika**: iPad co 6 godzin sprawdza nową wersję, gdy nikt nie używa aplikacji, i sam ją instaluje.
+- Gdy polecenie dotrze do iPada (przy synchronizacji), iPad wychodzi z aplikacji i pokazuje czarny ekran **„Cydia pracuje…”**. Gdy coś się zmieniło, odświeża ikony i odlicza **15 sekund** do restartu SpringBoardu. Odliczanie zatrzyma tylko kod admina (albo kod trybu admina).
+- Restart SpringBoardu w trakcie instalacji jej nie przerywa: pomocnik działa dalej, a po restarcie iPad wraca do czarnego ekranu i dokańcza zadanie. Wynik i log każdego polecenia widać w panelu.
+- Działa przez pomocnika `/usr/libexec/straznik/szhelper` (root). Uruchomić go może tylko SpringBoard, a wykonuje tylko polecenia apt z poprawnymi nazwami pakietów. Wymaga apt-get (pakiet „APT 0.7 Strict” w Cydii).
+
 ## Nagrody za naukę w Skoku (od 1.7.0)
 
 Gdy dziecko uczy się w aplikacji Skok, Strażnik dolicza mu czas do dziennego limitu. Ustawienia są w Ogólne → Nagrody za naukę (Skok): minuty za lekcję (domyślnie 5), za zdany egzamin, czyli sprawdzian rozdziału (15), za skok, czyli zdany test „Przeskocz rozdział” (20), dodatek za bezbłędną lekcję i dzienny maksymalny limit nagród (60). Za powtórkę tej samej lekcji tego samego dnia nagrody domyślnie nie ma.

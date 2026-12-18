@@ -72,6 +72,14 @@
   .timepair label { display:flex; flex-direction:column; font-size:14px; color:var(--muted); gap:4px; }
   .badges { font-size:20px; letter-spacing:2px; }
   .streak { font-weight:700; color:#e8590c; white-space:nowrap; }
+  .dayctl { margin:-2px 0 12px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .dayctl button { padding:6px 12px; font-size:15px; }
+  .blockall { border:2px solid var(--bad); }
+  .pkg { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line, rgba(127,127,127,.2)); }
+  .pkg small { color:var(--muted); display:block; overflow-wrap:anywhere; }
+  .cmd-new { color:var(--muted); } .cmd-running { color:#1971c2; font-weight:700; } .cmd-done { color:#2b8a3e; } .cmd-error, .cmd-expired { color:var(--bad); }
+  pre.log { white-space:pre-wrap; font-size:12px; max-height:260px; overflow:auto; background:rgba(127,127,127,.12); padding:8px; border-radius:8px; }
+  .cbtns { display:flex; flex-wrap:wrap; gap:8px; }
   .week { display:flex; gap:6px; align-items:flex-end; height:130px; margin:6px 0 12px; }
   .wcol { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; font-size:12px; color:var(--muted); min-width:0; }
   .wcol i { display:block; width:100%; max-width:34px; background:var(--acc); border-radius:4px 4px 0 0; margin:2px 0; }
@@ -240,6 +248,18 @@
     var b = ['⭐']; if (under) b.push('🏅'); if (noExtra) b.push('🌱');
     return b;
   }
+  // Blokada na dziś: config.dayBlock = { day, all, people: { pid: {by, at} } }.
+  function dayBlockToday(cfg) { var d = cfg.dayBlock || {}; return d.day === today() ? d : {}; }
+  function dayBlockObj(cfg) { var d = obj(cfg, 'dayBlock'); if (d.day !== today()) { cfg.dayBlock = { day: today() }; d = cfg.dayBlock; } return d; }
+  function dayBlockedPerson(cfg, pid) { var d = dayBlockToday(cfg); return !!(d.people && d.people[pid]); }
+  function dayControls(cfg, pid, lim) {
+    var blocked = dayBlockedPerson(cfg, pid), by = blocked ? (dayBlockToday(cfg).people[pid].by || '') : '';
+    return '<div class="dayctl">' +
+      '<button data-minus="' + esc(pid) + '"' + (lim > 0 ? '' : ' disabled title="Bez limitu – użyj blokady"') + '>−5 min</button> ' +
+      '<button data-dayblk="' + esc(pid) + '" class="' + (blocked ? 'primary' : 'danger') + '">' + (blocked ? '✅ Zdejmij blokadę' : '⛔ Blokada na dziś') + '</button>' +
+      (blocked ? ' <span class="muted">zablokowane' + (by ? ' (' + esc(by) + ')' : '') + '</span>' : '') + '</div>';
+  }
+
   // Bank czasu i nagroda za serię (dziś, z iPada).
   function carryFor(u, pid) { return int((u.bank || {})[pid], 0) + int((u.streakBonus || {})[pid], 0) + int((u.learned || {})[pid], 0); }
   function carryNote(u, pid) {
@@ -678,6 +698,7 @@
       var pr = personRule(cfg, k.id, 1);
       h += '<div class="person"><b style="font-size:18px">' + esc(k.p.name) + (isBirthday(k.p) ? ' 🎂' : '') + '</b>' + streakHtml(g.history, k.id) + '<div>' + badgesHtml(g.history, k.id) + '</div>' +
         '<div class="muted">Dziś: ' + fmt(used) + (has ? ' z ' + fmt(total) : ' · bez limitu') + (carryNote(u, k.id) ? ' · ' + carryNote(u, k.id) : '') + '</div>' +
+        (perms.canReduce ? dayControls(cfg, k.id, lim) : '') +
         (has ? '<div class="bar"><i class="' + (used >= total ? 'over' : '') + '" style="width:' + (total ? Math.min(100, used / total * 100) : 0) + '%"></i></div>' : '') +
         (perms.canExtend ? '<div class="plus" style="margin-top:8px">' + [5, 15, 30, 60].map(function (m) {
           return '<button data-kid="' + esc(k.id) + '" data-m="' + m + '"' + (m > perms.quotaLeft ? ' disabled' : '') + '>+' + m + '</button>'; }).join(' ') + '</div>' : '') +
@@ -754,6 +775,16 @@
     Array.prototype.forEach.call(main.querySelectorAll('[data-gd]'), function (b) {
       b.onclick = function () { act({ action: 'gdecide', id: b.getAttribute('data-id'), decision: b.getAttribute('data-gd') }); };
     });
+    Array.prototype.forEach.call(main.querySelectorAll('[data-minus]'), function (b) {
+      b.onclick = function () { act({ action: 'gadjust', pid: b.getAttribute('data-minus'), minutes: -5 }); };
+    });
+    Array.prototype.forEach.call(main.querySelectorAll('[data-dayblk]'), function (b) {
+      b.onclick = function () {
+        var pid = b.getAttribute('data-dayblk'), on = !dayBlockedPerson(cfg, pid);
+        if (on && !confirm('Zablokować to dziecko do końca dnia?')) return;
+        act({ action: 'gdayblock', pid: pid, on: on });
+      };
+    });
     Array.prototype.forEach.call(main.querySelectorAll('[data-ask]'), function (b) {
       b.onclick = function () { $('rb').value = b.getAttribute('data-ask'); $('rk').value = 'level'; $('rk').onchange(); $('rb').scrollIntoView(); };
     });
@@ -823,7 +854,7 @@
   $('accountBtn').onclick = showAccount;
   $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
-  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody']];
+  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['cydia', 'Cydia']];
   if (NATIVE) TABS.push(['ipad', 'Ten iPad']);
   function render() {
     main.innerHTML = '<nav id="tabs"></nav><div id="view"></div>';
@@ -835,7 +866,7 @@
       b.onclick = function () { S.tab = b.getAttribute('data-tab'); render(); };
     });
     $('backBtn').onclick = NATIVE ? function () { if (confirmLeave()) call({ action: 'lock' }).then(function () { S.dirty = false; nativeLock(); }); } : showDevices;
-    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad })[S.tab]($('view'));
+    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia })[S.tab]($('view'));
   }
 
   function bind(root) {
@@ -969,7 +1000,7 @@
     var hasLimit = limit !== 0 || bonus > 0;
     var pct = hasLimit && total > 0 ? Math.min(100, used / total * 100) : 0;
     return '<div class="usage"><div style="flex:1;min-width:180px"><b>' + esc(name) + '</b><div class="muted">' + fmt(used) +
-      (hasLimit ? ' z ' + fmt(total) + (bonus ? ' (w tym +' + fmt(bonus) + ')' : '') : ' · bez limitu') + '</div>' +
+      (hasLimit ? ' z ' + fmt(total) + (bonus ? ' (w tym ' + (bonus > 0 ? '+' + fmt(bonus) : '−' + fmt(-bonus)) + ')' : '') : ' · bez limitu') + '</div>' +
       (hasLimit ? '<div class="bar"><i class="' + (used >= total ? 'over' : '') + '" style="width:' + pct + '%"></i></div>' : '') +
       '</div><div class="plus">' + [5, 15, 30, 60].map(function (m) { return '<button data-g="' + group + '" data-k="' + esc(key) + '" data-m="' + m + '">+' + m + '</button>'; }).join(' ') + '</div></div>';
   }
@@ -977,7 +1008,12 @@
   function viewToday(v) {
     var u = usage();
     var cb = (S.cfg.bonus && S.cfg.bonus.day === today()) ? S.cfg.bonus : {};
-    var h = birthdayBanner(S.cfg) + factCard(S.cfg) + '<div class="card"><h2>Osoby</h2>';
+    var blk = dayBlockToday(S.cfg);
+    var h = birthdayBanner(S.cfg) + factCard(S.cfg) +
+      '<div class="card' + (blk.all ? ' blockall' : '') + '"><div class="usage"><div style="flex:1"><b>⛔ Cały iPad na dziś</b><div class="muted">' +
+      (blk.all ? 'Zablokowany – działają tylko telefon, FaceTime, Ustawienia i Strażnik; reszta wymaga kodu opiekuna lub admina.' : 'Blokada wszystkich aplikacji do końca dnia.') + '</div></div>' +
+      '<button class="' + (blk.all ? 'primary' : 'danger') + '" id="blkAll">' + (blk.all ? 'Odblokuj' : 'Zablokuj') + '</button></div></div>' +
+      '<div class="card"><h2>Osoby</h2>';
     people(S.cfg).forEach(function (x) {
       var rank = int(x.p.rank, 1);
       var plim = personLimitToday(S.cfg, x.id, rank);
@@ -985,6 +1021,7 @@
       var n = rank === 1 ? streakOf(S.data.history, x.id) : -1;
       h += usageRow(x.p.name + (rank === 2 ? ' (opiekun)' : '') + (isBirthday(x.p) && rank === 1 ? ' 🎂' : '') + (n > 0 ? ' 🔥' + n : ''), (u.people || {})[x.id], plim, bonus, 'people', x.id);
       if (carryNote(u, x.id)) h += '<p class="muted" style="margin:-4px 0 8px">' + carryNote(u, x.id) + '</p>';
+      if (rank === 1) h += dayControls(S.cfg, x.id, plim);
     });
     h += '<p class="muted">Przyciski dodają minuty na dziś. iPad pobierze zmianę przy najbliższej synchronizacji (co ' + int(S.cfg.syncMinutes, 10) + ' min).</p></div><div class="card"><h2>Aplikacje dziś</h2>';
     var bids = {};
@@ -994,6 +1031,24 @@
     if (!list.length) h += '<p class="muted">Dziś jeszcze nic nie używano.</p>';
     list.forEach(function (b) { h += usageRow(appName(b), (u.apps || {})[b], limitToday((S.cfg.apps || {})[b]), bonusFor('apps', b), 'apps', b); });
     v.innerHTML = h + '</div>' + weekHtml(S.data.history || {}, S.cfg, appName);
+    $('blkAll').onclick = function () {
+      var on = !dayBlockToday(S.cfg).all;
+      if (on && !confirm('Zablokować cały iPad do końca dnia?')) return;
+      quick(function (cfg) { var d = dayBlockObj(cfg); if (on) d.all = true; else delete d.all; }, on ? '⛔ Cały iPad zablokowany na dziś' : 'iPad odblokowany');
+    };
+    Array.prototype.forEach.call(v.querySelectorAll('[data-minus]'), function (b) {
+      b.onclick = function () { var pid = b.getAttribute('data-minus'); quick(function (cfg) { addBonusTo(cfg, 'people', pid, -5); }, '−5 min na dziś'); };
+    });
+    Array.prototype.forEach.call(v.querySelectorAll('[data-dayblk]'), function (b) {
+      b.onclick = function () {
+        var pid = b.getAttribute('data-dayblk'), on = !dayBlockedPerson(S.cfg, pid);
+        quick(function (cfg) {
+          var d = dayBlockObj(cfg);
+          if (on) obj(d, 'people')[pid] = { by: 'admin', at: Math.floor(Date.now() / 1000) };
+          else if (d.people) delete d.people[pid];
+        }, on ? '⛔ Zablokowano na dziś' : 'Blokada zdjęta');
+      };
+    });
     Array.prototype.forEach.call(v.querySelectorAll('.plus button'), function (b) {
       b.onclick = function () {
         var g = b.getAttribute('data-g'), k = b.getAttribute('data-k'), m = int(b.getAttribute('data-m'), 0);
@@ -1185,6 +1240,7 @@
       '<label class="row"><span>Może ustawiać godziny dzieci</span><input type="checkbox" data-kind="bool" data-path="levels|2|canSetHours"></label>' +
       '<label class="row"><span>Może odblokować poza godzinami</span><input type="checkbox" data-kind="bool" data-path="levels|2|canHours"></label>' +
       '<label class="row"><span>Może wysyłać prośby do admina</span><input type="checkbox" data-kind="bool" data-def="1" data-path="levels|2|canRequest"></label>' +
+      '<label class="row"><span>Może odejmować czas (−5 min) i blokować dziecko na dziś</span><input type="checkbox" data-kind="bool" data-def="1" data-path="levels|2|canReduce"></label>' +
       '<h3>Własny limit opiekuna (gdy sam korzysta z aplikacji)</h3>' + limitsHtml('levels|2') +
       '<p class="muted">Opiekun loguje się swoim kodem w aplikacji Strażnik na iPadzie albo tutaj (kod urządzenia + kod opiekuna). Widzi tylko to, na co mu pozwolisz.</p></div>' +
       '<p class="muted">3 · Admin ma zawsze wszystkie uprawnienia i nie ma limitów.</p>';
@@ -1310,6 +1366,104 @@
     if ($('rNew')) $('rNew').onclick = function () {
       if (!confirm('Nowy kod urządzenia? Stary kod przestanie działać w panelu w sieci i trzeba będzie dodać iPada ponownie.')) return;
       call({ action: 'remote_set', newCode: true }).then(refresh);
+    };
+  }
+
+  // ---------- Cydia: zdalne instalowanie i aktualizacje ----------
+  var PROTECTED = ['pl.juliankaluga.straznik', 'cydia', 'cydia-lproj', 'mobilesubstrate', 'com.saurik.substrate.safemode', 'apt7', 'apt7-lib', 'apt7-key', 'dpkg', 'firmware', 'base', 'bash', 'coreutils', 'coreutils-bin', 'uikittools', 'preferenceloader', 'darwintools', 'system-cmds', 'shell-cmds', 'openssl', 'gnupg'];
+  var CMD_NAMES = { update: 'Odśwież źródła', upgrade: 'Aktualizuj wszystko', upgrade_self: 'Aktualizuj Strażnika', install: 'Zainstaluj', remove: 'Usuń', search: 'Szukaj', respring: 'Restart SpringBoardu', reboot: 'Restart iPada', uicache: 'Odśwież ikony', auto: 'Autoaktualizacja Strażnika' };
+  function sendCommand(action, extra, msg) {
+    var cid = 'c' + Date.now().toString(36);
+    var c = { action: action, at: Math.floor(Date.now() / 1000), by: 'admin' };
+    Object.keys(extra || {}).forEach(function (k) { c[k] = extra[k]; });
+    return quick(function (cfg) { obj(cfg, 'commands')[cid] = c; }, msg || (CMD_NAMES[action] + ' – wysłane do iPada'));
+  }
+  function cmdStatus(r) {
+    if (!r) return ['new', '⏳ czeka na iPada'];
+    if (r.status === 'running') return ['running', '⚙️ w toku…'];
+    if (r.status === 'expired') return ['expired', 'wygasło (iPad był offline ponad 3 dni)'];
+    var t = r.status === 'error' ? ['error', '❌ błąd'] : ['done', '✅ gotowe'];
+    if (r.restart) t[1] += r.note && /wstrzymany/.test(r.note) ? ' · restart wstrzymany' : (r.restartedAt ? ' · po restarcie' : ' · restart…');
+    return t;
+  }
+  function when(sec) { return sec ? new Date(sec * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
+  function viewCydia(v) {
+    var asList = function (x) { return !x ? [] : (x.length != null && x.filter ? x : Object.keys(x).map(function (k) { return x[k]; })); };
+    var c = S.data.cydia || {}, res = c.results || {}, pk = asList(S.data.packages), up = asList(c.upgradable);
+    var h = '<div class="card"><h2>📦 Cydia na iPadzie</h2>';
+    if (c.helper === false) h += '<p class="err">Brak pomocnika Strażnika na iPadzie – zainstaluj Strażnika 1.8 lub nowszego w Cydii.</p>';
+    if (c.apt === false) h += '<p class="err">Na iPadzie nie ma apt-get. Zainstaluj w Cydii pakiet „APT 0.7 Strict”.</p>';
+    if (c.helper == null) h += '<p class="muted">iPad nie przysłał jeszcze danych Cydii (Strażnik 1.8+, poczekaj na synchronizację).</p>';
+    h += '<p class="muted">Strażnik na iPadzie: <b>' + esc(S.data.version || '?') + '</b> · źródła odświeżone: ' + when(c.aptAt) + ' · pakietów: ' + pk.length + '</p>' +
+      '<div class="cbtns"><button data-cmd="update">🔄 Odśwież źródła</button><button data-cmd="upgrade_self" class="primary">🛡 Aktualizuj Strażnika</button>' +
+      '<button data-cmd="upgrade">⬆️ Aktualizuj wszystko</button><button data-cmd="respring">↻ Restart SpringBoardu</button><button data-cmd="reboot" class="danger">⏻ Restart iPada</button></div>' +
+      '<label class="row"><span>Autoaktualizacja Strażnika (co 6 h, gdy nikt nie używa aplikacji)</span><input type="checkbox" data-kind="bool" data-def="0" data-path="autoUpdate"></label>' +
+      '<p class="muted">Polecenie trafia do iPada przy najbliższej synchronizacji (co ' + int(S.cfg.syncMinutes, 10) + ' min). Przy instalacji iPad pokazuje czarny ekran „Cydia pracuje”, potem 15 s odliczania i restart SpringBoardu – wstrzymać go można tylko kodem admina.</p></div>';
+    // aktualizacje
+    h += '<div class="card"><h2>⬆️ Dostępne aktualizacje</h2>' + (up.length ? up.map(function (p) {
+      return '<div class="pkg"><span><b>' + esc(p.id) + '</b><small>' + esc(p.from || '') + ' → ' + esc(p.to || '') + '</small></span><button data-inst="' + esc(p.id) + '">Aktualizuj</button></div>';
+    }).join('') : '<p class="muted">' + (c.aptAt ? 'Wszystko aktualne.' : 'Stuknij „Odśwież źródła”, żeby sprawdzić.') + '</p>') + '</div>';
+    // instalacja i szukanie
+    var lastSearch = null;
+    Object.keys(S.cfg.commands || {}).forEach(function (id) { var cm = S.cfg.commands[id]; if (cm.action === 'search' && res[id] && res[id].status === 'done' && (!lastSearch || cm.at > lastSearch.at)) lastSearch = { at: cm.at, term: cm.term, log: res[id].log || '' }; });
+    h += '<div class="card"><h2>➕ Instaluj</h2><label class="row"><span>Szukaj w źródłach Cydii</span><input type="text" id="pkgTerm" maxlength="40" placeholder="np. ikony"></label><p><button id="pkgSearch">Szukaj</button></p>';
+    if (lastSearch) {
+      var lines = lastSearch.log.split('\n').filter(function (l) { return /^[a-z0-9][a-z0-9.+-]+ - /.test(l); }).slice(0, 40);
+      h += '<h3>Wyniki: „' + esc(lastSearch.term) + '”</h3>' + (lines.length ? lines.map(function (l) {
+        var i = l.indexOf(' - '), id = l.slice(0, i), desc = l.slice(i + 3);
+        return '<div class="pkg"><span><b>' + esc(desc) + '</b><small>' + esc(id) + '</small></span><button data-inst="' + esc(id) + '">Zainstaluj</button></div>';
+      }).join('') : '<p class="muted">Nic nie znaleziono.</p>');
+    }
+    h += '<label class="row"><span>Albo identyfikator pakietu</span><input type="text" id="pkgId" maxlength="100" placeholder="np. com.example.tweak"></label><p><button id="pkgInstall" class="primary">Zainstaluj</button></p></div>';
+    // historia
+    var ids = Object.keys(S.cfg.commands || {}).concat(Object.keys(res).filter(function (id) { return !(S.cfg.commands || {})[id]; }));
+    ids.sort(function (a, b) { var A = (S.cfg.commands || {})[a] || res[a] || {}, B = (S.cfg.commands || {})[b] || res[b] || {}; return int(B.at || B.started, 0) - int(A.at || A.started, 0); });
+    h += '<div class="card"><h2>🧾 Polecenia</h2>' + (ids.length ? ids.slice(0, 15).map(function (id) {
+      var cm = (S.cfg.commands || {})[id] || { action: (res[id] || {}).action, at: (res[id] || {}).started }, r = res[id], st = cmdStatus(r);
+      return '<div class="req"><div><b>' + esc(CMD_NAMES[cm.action] || cm.action) + (cm.pkg ? ': ' + esc(cm.pkg) : '') + (cm.term ? ': „' + esc(cm.term) + '”' : '') + '</b> <span class="cmd-' + st[0] + '">' + st[1] + '</span></div>' +
+        '<div class="muted">' + when(cm.at) + (r && r.finished ? ' → ' + when(r.finished) : '') + (r && r.note ? ' · ' + esc(r.note) : '') + '</div>' +
+        (r && r.log ? '<details><summary>Log</summary><pre class="log">' + esc(r.log) + '</pre></details>' : '') + '</div>';
+    }).join('') : '<p class="muted">Jeszcze nic nie wysłano.</p>') + '</div>';
+    // zainstalowane
+    h += '<div class="card"><details><summary><b>📚 Zainstalowane pakiety (' + pk.length + ')</b></summary><input type="text" id="pkgFilter" placeholder="Filtruj…" style="width:100%;margin:8px 0"><div id="pkgList"></div></details></div>';
+    v.innerHTML = h;
+    bind(v);
+    function list(f) {
+      f = (f || '').toLowerCase();
+      $('pkgList').innerHTML = pk.filter(function (p) { return !f || (p.name + ' ' + p.id).toLowerCase().indexOf(f) >= 0; }).slice(0, 300).map(function (p) {
+        return '<div class="pkg"><span><b>' + esc(p.name) + '</b><small>' + esc(p.id) + ' · ' + esc(p.version) + (p.section ? ' · ' + esc(p.section) : '') + '</small></span>' +
+          (PROTECTED.indexOf(p.id) >= 0 || /^gsc\./.test(p.id) || p.section === 'System' ? '' : '<button class="danger" data-rm="' + esc(p.id) + '">Usuń</button>') + '</div>';
+      }).join('');
+      Array.prototype.forEach.call($('pkgList').querySelectorAll('[data-rm]'), function (b) {
+        b.onclick = function () {
+          var id = b.getAttribute('data-rm');
+          if (confirm('Usunąć pakiet ' + id + ' z iPada? Potem SpringBoard uruchomi się ponownie.')) sendCommand('remove', { pkg: id }, 'Usuwanie ' + id + ' – wysłane do iPada');
+        };
+      });
+    }
+    list('');
+    $('pkgFilter').oninput = function () { list(this.value); };
+    Array.prototype.forEach.call(v.querySelectorAll('[data-cmd]'), function (b) {
+      b.onclick = function () {
+        var a = b.getAttribute('data-cmd');
+        if (a === 'reboot' && !confirm('Uruchomić iPada ponownie?\n\nUwaga: przy jailbreaku „półuwiązanym” (np. Phoenix na iOS 9.3.5) po restarcie trzeba ponownie zrobić jailbreak – do tego czasu Strażnik nie działa.')) return;
+        if (a === 'upgrade' && !confirm('Zaktualizować wszystkie pakiety z Cydii?')) return;
+        if (a === 'respring' && !confirm('Uruchomić ponownie SpringBoard na iPadzie?')) return;
+        sendCommand(a);
+      };
+    });
+    Array.prototype.forEach.call(v.querySelectorAll('[data-inst]'), function (b) {
+      b.onclick = function () { var id = b.getAttribute('data-inst'); sendCommand('install', { pkg: id }, 'Instalowanie ' + id + ' – wysłane do iPada'); };
+    });
+    $('pkgSearch').onclick = function () {
+      var t = $('pkgTerm').value.trim();
+      if (!/^[A-Za-z0-9.+ -]{2,40}$/.test(t)) return toast('Wpisz 2–40 liter lub cyfr.', true);
+      sendCommand('search', { term: t }, 'Szukanie – wynik pojawi się po synchronizacji iPada');
+    };
+    $('pkgInstall').onclick = function () {
+      var id = $('pkgId').value.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9.+-]{1,99}$/.test(id)) return toast('Zły identyfikator pakietu.', true);
+      sendCommand('install', { pkg: id }, 'Instalowanie ' + id + ' – wysłane do iPada');
     };
   }
 

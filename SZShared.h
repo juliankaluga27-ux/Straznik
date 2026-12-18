@@ -158,7 +158,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.7.0"
+#define SZ_VERSION            @"1.8.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"

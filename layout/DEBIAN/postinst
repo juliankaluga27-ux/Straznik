@@ -1,4 +1,9 @@
 #!/bin/sh
+# Pomocnik do zdalnej Cydii: działa jako root, uruchomić go może tylko SpringBoard.
+if [ -f /usr/libexec/straznik/szhelper ]; then
+  chown root:wheel /usr/libexec/straznik/szhelper
+  chmod 4755 /usr/libexec/straznik/szhelper
+fi
 # Ikona aplikacji Strażnik na ekranie głównym.
 if [ -x /usr/bin/uicache ]; then
   su mobile -c /usr/bin/uicache 2>/dev/null || /usr/bin/uicache

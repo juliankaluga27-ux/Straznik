@@ -106,6 +106,9 @@ function sz_schema(PDO $db) {
     // Kolumna dodana w 1.6: tydzień ostatnio wysłanego raportu.
     $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'report_week'")->fetch();
     if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN report_week VARCHAR(10) NULL");
+    // 1.8: lista pakietów i stan zdalnej Cydii.
+    $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'packages'")->fetch();
+    if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN packages MEDIUMTEXT NULL, ADD COLUMN cydia MEDIUMTEXT NULL");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_attempts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         kind VARCHAR(20) NOT NULL,
@@ -307,6 +310,7 @@ function sz_guardian_perms(array $cfg, $usage, string $gpid): array {
         'canHours' => !empty($lv['canHours']),
         'canSetHours' => !empty($lv['canSetHours']),
         'canRequest' => !isset($lv['canRequest']) || !empty($lv['canRequest']),
+        'canReduce' => !isset($lv['canReduce']) || !empty($lv['canReduce']),
     ];
 }
 
@@ -334,6 +338,7 @@ function sz_guardian_view(array $cfg, $usage, $apps, $history, string $gpid): ar
             'defaultLevel' => $cfg['defaultLevel'] ?? 0,
             'bonus' => $cfg['bonus'] ?? new stdClass(),
             'birthdayMinutes' => $cfg['birthdayMinutes'] ?? 30,
+            'dayBlock' => $cfg['dayBlock'] ?? new stdClass(),
         ],
         'requests' => $mine ?: new stdClass(),
         'usage' => $usage ?: new stdClass(),
@@ -370,6 +375,29 @@ function sz_guardian_apply(array $cfg, $usage, string $gpid, string $action, arr
         $b['by'][$gpid] = (int)($b['by'][$gpid] ?? 0) + $m;
         $cfg['bonus'] = $b;
         return [$cfg, $msg];
+    }
+    if ($action === 'gadjust' || $action === 'gdayblock') {
+        // Odejmowanie czasu (−5 min) i blokada dziecka na dziś. Nie zużywa limitu dodawania czasu.
+        if (!$perms['canReduce']) throw new InvalidArgumentException('Admin nie pozwolił Ci odejmować czasu ani blokować.');
+        $pid = (string)($req['pid'] ?? '');
+        if ((int)($cfg['people'][$pid]['rank'] ?? 0) !== 1) throw new InvalidArgumentException('Nie ma takiego dziecka.');
+        $name = $cfg['people'][$pid]['name'] ?? 'dziecko';
+        if ($action === 'gadjust') {
+            $m = (int)($req['minutes'] ?? 0);
+            if ($m >= 0 || $m < -120) throw new InvalidArgumentException('Można odjąć od 1 do 120 minut.');
+            $b = (array)($cfg['bonus'] ?? []);
+            if (($b['day'] ?? '') !== sz_today()) $b = ['day' => sz_today()];
+            $b['people'][$pid] = (int)($b['people'][$pid] ?? 0) + $m;
+            $cfg['bonus'] = $b;
+            return [$cfg, $m . ' min dla: ' . $name];
+        }
+        $blk = (array)($cfg['dayBlock'] ?? []);
+        if (($blk['day'] ?? '') !== sz_today()) $blk = ['day' => sz_today()];
+        if (!empty($req['on'])) $blk['people'][$pid] = ['by' => $cfg['people'][$gpid]['name'] ?? 'Opiekun', 'at' => time()];
+        else unset($blk['people'][$pid]);
+        if (empty($blk['people'])) unset($blk['people']);
+        $cfg['dayBlock'] = $blk;
+        return [$cfg, (!empty($req['on']) ? '⛔ Zablokowano na dziś: ' : 'Zdjęto blokadę: ') . $name];
     }
     if ($action === 'gsethours') {
         if (!$perms['canSetHours']) throw new InvalidArgumentException('Admin nie pozwolił Ci zmieniać godzin.');
@@ -581,5 +609,33 @@ function sz_weekly_reports(PDO $db, int $now = 0) {
         if ($text === null) continue;
         sz_mail((string)$dev['email'], 'Strażnik: raport tygodnia (' . ($dev['name'] ?: $dev['code']) . ')', $text . "\nPanel: " . $panel . "\nRaporty wyłączysz w panelu: Ogólne → Raport tygodniowy.\n\n— Strażnik");
     }
+}
+
+// ---------- Zdalna Cydia ----------
+
+// Polecenia z panelu (config.commands): tylko znane akcje, poprawne nazwy pakietów, najwyżej 30 ostatnich.
+function sz_clean_commands(array $cfg): array {
+    $ok = ['update', 'upgrade', 'upgrade_self', 'install', 'remove', 'search', 'respring', 'reboot', 'uicache'];
+    $out = [];
+    foreach ((array)($cfg['commands'] ?? []) as $cid => $c) {
+        $cid = (string)$cid;
+        if (!preg_match('/^[a-z0-9]{1,24}$/', $cid) || !is_array($c) || !in_array($c['action'] ?? '', $ok, true)) continue;
+        $e = ['action' => $c['action'], 'at' => (int)($c['at'] ?? time()), 'by' => sz_cut((string)($c['by'] ?? 'admin'), 30)];
+        if (in_array($c['action'], ['install', 'remove'], true)) {
+            $pkg = strtolower(trim((string)($c['pkg'] ?? '')));
+            if (!preg_match('/^[a-z0-9][a-z0-9.+-]{1,99}$/', $pkg)) continue;
+            $e['pkg'] = $pkg;
+        }
+        if ($c['action'] === 'search') {
+            $term = trim((string)($c['term'] ?? ''));
+            if (!preg_match('/^[A-Za-z0-9.+ -]{2,40}$/', $term)) continue;
+            $e['term'] = $term;
+        }
+        $out[$cid] = $e;
+    }
+    uasort($out, function ($a, $b) { return $a['at'] <=> $b['at']; });
+    $out = array_slice($out, -30, null, true);
+    $cfg['commands'] = $out ?: new stdClass();
+    return $cfg;
 }
 

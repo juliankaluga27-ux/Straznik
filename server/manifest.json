@@ -1,18 +1,19 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "date": "2026-12-18",
   "minPhp": "7.0",
   "changes": [
-    "Nagrody za naukę w aplikacji Skok: lekcje, egzaminy i skoki",
-    "Raport tygodniowy z podsumowaniem nauki"
+    "−5 min i blokada dziecka na dziś (admin i opiekun), blokada całego iPada",
+    "Zakładka Cydia: zdalne instalowanie, aktualizacje, usuwanie, wyszukiwanie",
+    "Restart SpringBoardu i iPada z panelu, autoaktualizacja Strażnika"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
     "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
-    "api.php": "1ec3e3b6f3ab5c2e0180fcc26ce1698509db87a5520d1c73faafc0d63303f1c0",
+    "api.php": "30a7acf0aabbe7620850ac1809e7291c58b1f08df825fbaef68bbac6d59d75e3",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "8529ea5c57aa39ff80f24a9570861e41dddc21b687645700ae81e672ce23f368",
-    "lib.php": "19c2d772b7ebe372675a3287d8bc49b665c1e7b133e06acf419693b687b52c3b"
+    "index.html": "79e20e386dcf33ea648834a720f81ba5bf477a1e776e7f62cfd59010b767200c",
+    "lib.php": "57265a69b176c27f6ead7e3598994dd3c4b88e8ca43acb1004a6c4450c7bc913"
   }
 }

@@ -100,6 +100,8 @@ case 'sync': {
     if (is_array($req['apps'] ?? null)) { $sets[] = 'apps = ?'; $vals[] = sz_json_encode(array_slice($req['apps'], 0, 1000)); }
     if (isset($req['version'])) { $sets[] = 'version = ?'; $vals[] = substr((string)$req['version'], 0, 20); }
     if (is_array($req['history'] ?? null)) { $sets[] = 'history = ?'; $vals[] = sz_json_encode(array_slice($req['history'], -60, null, true)); }
+    if (is_array($req['packages'] ?? null)) { $sets[] = 'packages = ?'; $vals[] = sz_json_encode(array_slice($req['packages'], 0, 2000)); }
+    if (is_array($req['cydia'] ?? null)) { $sets[] = 'cydia = ?'; $vals[] = sz_json_encode($req['cydia']); }
     $vals[] = $code;
     $db->prepare('UPDATE sz_devices SET ' . implode(', ', $sets) . ' WHERE code = ?')->execute($vals);
     $db->commit();
@@ -253,6 +255,8 @@ case 'get': {
         'now' => $now,
         'version' => $d['version'] ?: '',
         'history' => sz_json_decode($d['history'] ?? '') ?: new stdClass(),
+        'packages' => sz_json_decode($d['packages'] ?? '') ?: [],
+        'cydia' => sz_json_decode($d['cydia'] ?? '') ?: new stdClass(),
     ]);
 }
 
@@ -268,6 +272,7 @@ case 'save': {
         sz_fail(409, 'Ustawienia zmieniły się w międzyczasie (np. na iPadzie). Panel odświeży dane.');
     }
     $old = sz_json_decode($d['config']) ?: [];
+    $cfg = sz_clean_commands($cfg);
     try { $cfg = sz_merge_pins($old, $cfg, (array)($req['newPins'] ?? [])); }
     catch (InvalidArgumentException $e) { $db->rollBack(); sz_fail(400, $e->getMessage()); }
     $rev = (int)$d['rev'] + 1;
@@ -317,6 +322,8 @@ case 'gget':
 case 'gaddtime':
 case 'gsethours':
 case 'grequest':
+case 'gadjust':
+case 'gdayblock':
 case 'gdecide': {
     $t = (string)($_COOKIE['sz_gsession'] ?? '');
     if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się jako opiekun.');

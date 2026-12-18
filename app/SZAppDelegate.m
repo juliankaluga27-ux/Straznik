@@ -3,6 +3,7 @@
 #import "SZAppDelegate.h"
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
+#import <unistd.h>
 #import "../SZShared.h"
 
 @interface NSObject (SZSpeech)
@@ -30,6 +31,33 @@ static NSMutableDictionary *SZReadConfig(void) {
     return cfg;
 }
 
+// Zainstalowane pakiety (baza dpkg) i stan zdalnej Cydii zapisany przez SpringBoard – do zakładki Cydia.
+static NSArray *SZAppPackages(void) {
+    NSString *text = [NSString stringWithContentsOfFile:@"/var/lib/dpkg/status" encoding:NSUTF8StringEncoding error:NULL];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *block in [text componentsSeparatedByString:@"\n\n"]) {
+        NSMutableDictionary *f = [NSMutableDictionary dictionary];
+        for (NSString *line in [block componentsSeparatedByString:@"\n"]) {
+            NSRange r = [line rangeOfString:@": "];
+            if (r.location == NSNotFound || [line hasPrefix:@" "]) continue;
+            f[[line substringToIndex:r.location]] = [line substringFromIndex:r.location + 2];
+        }
+        NSString *st = f[@"Status"];
+        if (!f[@"Package"] || ![st hasPrefix:@"install"] || ![st hasSuffix:@" installed"]) continue;
+        [out addObject:@{ @"id": f[@"Package"], @"name": f[@"Name"] ?: f[@"Package"], @"version": f[@"Version"] ?: @"", @"section": f[@"Section"] ?: @"" }];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"name"] caseInsensitiveCompare:b[@"name"]]; }];
+    return out;
+}
+static NSDictionary *SZAppCydiaState(void) {
+    NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.cydia.plist"] ?: @{};
+    NSMutableDictionary *o = [NSMutableDictionary dictionary];
+    for (NSString *k in @[@"results", @"upgradable", @"aptAt", @"autoAt"]) if (c[k]) o[k] = c[k];
+    o[@"helper"] = @(access("/usr/libexec/straznik/szhelper", X_OK) == 0);
+    o[@"apt"] = @(access("/usr/bin/apt-get", X_OK) == 0);
+    return o;
+}
+
 static NSMutableDictionary *SZMut(NSMutableDictionary *parent, NSString *key) {
     id v = parent[key];
     NSMutableDictionary *m = [v isKindOfClass:[NSDictionary class]] ? [v mutableCopy] : [NSMutableDictionary dictionary];
@@ -51,7 +79,8 @@ static NSDictionary *SZGuardianPerms(NSDictionary *cfg, NSString *gpid) {
     NSInteger usedPad = SZInt(SZTodayUsage()[@"extended"][gpid], 0);
     return @{ @"canExtend": @(SZBool(lv[@"canExtend"], NO)), @"maxExtend": @(max), @"quotaLeft": @(MAX(0, max - usedCfg - usedPad)),
               @"canHours": @(SZBool(lv[@"canHours"], NO)), @"canSetHours": @(SZBool(lv[@"canSetHours"], NO)),
-              @"canRequest": @(SZBool(lv[@"canRequest"], YES)) };
+              @"canRequest": @(SZBool(lv[@"canRequest"], YES)),
+              @"canReduce": @(SZBool(lv[@"canReduce"], YES)) };
 }
 
 static BOOL SZValidHHMM(NSString *v) {
@@ -171,7 +200,7 @@ static BOOL SZAdminModeActive(void) {
     if (self.gpid) {
         // Opiekun: tylko jego akcje, sprawdzane tutaj, nie w stronie.
         if ([action isEqualToString:@"gget"]) return [self guardianGet];
-        if ([@[@"gaddtime", @"gsethours", @"grequest", @"gdecide"] containsObject:action]) return [self guardianApply:action body:b];
+        if ([@[@"gaddtime", @"gsethours", @"grequest", @"gdecide", @"gadjust", @"gdayblock"] containsObject:action]) return [self guardianApply:action body:b];
         return SZFail(403, @"Tego może dokonać tylko admin.");
     }
     if ([action isEqualToString:@"get"]) return [self get];
@@ -307,6 +336,7 @@ static BOOL SZAdminModeActive(void) {
               @"seen": @((long)now), @"now": @((long)now), @"version": SZ_VERSION,
               @"adminMode": @(SZAdminModeActive()), @"remote": rm, @"role": @"admin",
               @"history": [NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH] ?: @{},
+              @"packages": SZAppPackages(), @"cydia": SZNormalize(SZAppCydiaState()),
               @"devicePass": @{ @"set": @(dset), @"valid": @(dvalid) } };
 }
 
@@ -406,7 +436,7 @@ static BOOL SZAdminModeActive(void) {
               @"perms": SZGuardianPerms(cfg, self.gpid),
               @"config": @{ @"levels": @{ @"1": lv1, @"2": @{ @"name": SZLevelName(cfg, 2) } }, @"people": children,
                             @"apps": cfg[@"apps"] ?: @{}, @"defaultLevel": cfg[@"defaultLevel"] ?: @0, @"bonus": cfg[@"bonus"] ?: @{},
-                            @"birthdayMinutes": cfg[@"birthdayMinutes"] ?: @30 },
+                            @"birthdayMinutes": cfg[@"birthdayMinutes"] ?: @30, @"dayBlock": cfg[@"dayBlock"] ?: @{} },
               @"requests": mine, @"usage": SZNormalize(SZTodayUsage()),
               @"apps": [NSArray arrayWithContentsOfFile:SZ_APPS_PATH] ?: @[],
               @"history": [NSDictionary dictionaryWithContentsOfFile:SZ_HISTORY_PATH] ?: @{},
@@ -440,6 +470,28 @@ static BOOL SZAdminModeActive(void) {
         }
         NSMutableDictionary *by = SZMut(bonus, @"by");
         by[self.gpid] = @(SZInt(by[self.gpid], 0) + m);
+    } else if ([action isEqualToString:@"gadjust"] || [action isEqualToString:@"gdayblock"]) {
+        // −5 min i blokada dziecka na dziś (nie zużywa limitu dodawania czasu).
+        if (!SZBool(perms[@"canReduce"], YES)) return SZFail(403, @"Admin nie pozwolił Ci odejmować czasu ani blokować.");
+        NSString *pid = [b[@"pid"] isKindOfClass:[NSString class]] ? b[@"pid"] : @"";
+        if (SZInt(people[pid][@"rank"], 0) != 1) return SZFail(400, @"Nie ma takiego dziecka.");
+        if ([action isEqualToString:@"gadjust"]) {
+            NSInteger m = SZInt(b[@"minutes"], 0);
+            if (m >= 0 || m < -120) return SZFail(400, @"Można odjąć od 1 do 120 minut.");
+            NSMutableDictionary *bonus = SZMut(cfg, @"bonus");
+            if (![bonus[@"day"] isEqual:SZToday()]) { [bonus removeAllObjects]; bonus[@"day"] = SZToday(); }
+            NSMutableDictionary *pp = SZMut(bonus, @"people");
+            pp[pid] = @(SZInt(pp[pid], 0) + m);
+            msg = [NSString stringWithFormat:@"%ld min dla: %@", (long)m, SZPersonName(cfg, pid)];
+        } else {
+            NSMutableDictionary *blk = SZMut(cfg, @"dayBlock");
+            if (![blk[@"day"] isEqual:SZToday()]) { [blk removeAllObjects]; blk[@"day"] = SZToday(); }
+            NSMutableDictionary *pp = SZMut(blk, @"people");
+            BOOL on = SZBool(b[@"on"], NO);
+            if (on) pp[pid] = @{ @"by": SZPersonName(cfg, self.gpid), @"at": @(floor([[NSDate date] timeIntervalSince1970])) };
+            else [pp removeObjectForKey:pid];
+            msg = [NSString stringWithFormat:@"%@%@", on ? @"⛔ Zablokowano na dziś: " : @"Zdjęto blokadę: ", SZPersonName(cfg, pid)];
+        }
     } else if ([action isEqualToString:@"gsethours"]) {
         if (!SZBool(perms[@"canSetHours"], NO)) return SZFail(403, @"Admin nie pozwolił Ci zmieniać godzin.");
         NSString *pid = [b[@"pid"] isKindOfClass:[NSString class]] ? b[@"pid"] : @"";
