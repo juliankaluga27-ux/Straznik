@@ -557,7 +557,7 @@
         $('lBtn').disabled = false;
         if (!r.ok) { $('lErr').textContent = r.error; $('lpin').value = ''; return; }
         try { localStorage.setItem('szDevice', code); } catch (e) {}
-        if (r.role === 'admin') { S.deviceAdmin = true; openDevice(r.device); }
+        if (r.role === 'admin') { if (r.guardians && r.guardians.length) showRoleChooser(r); else { S.deviceAdmin = true; openDevice(r.device); } }
         else if (r.role === 'child') childRefresh();
         else guardianRefresh();
       });
@@ -566,6 +566,24 @@
     $('lpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
     $('toEmail').onclick = function (e) { e.preventDefault(); showEmailLogin(false, canRegister); };
     (last ? $('lpin') : $('lcode')).focus();
+  }
+
+  // Admin po wpisaniu kodu wybiera, kto będzie korzystał z panelu: pełne uprawnienia albo uprawnienia wybranego opiekuna.
+  function showRoleChooser(r) {
+    S.screen = 'auth'; headerFor(null);
+    main.innerHTML = '<div class="card"><h2>Kto będzie korzystał?</h2><p class="muted">Kod admina jest poprawny. Wybierz uprawnienia dla tej osoby.</p>' +
+      '<p><button class="primary wide" id="asAdmin">🛡 Pełne uprawnienia (admin)</button></p>' +
+      arr(r.guardians).map(function (g) { return '<p><button class="wide" data-asg="' + esc(g.id) + '">👤 Jako opiekun: ' + esc(g.name) + '</button></p>'; }).join('') +
+      '<p class="muted">Jako opiekun osoba ma tylko uprawnienia tego opiekuna (ustawisz je w Uprawnieniach). Żeby wrócić do pełnych uprawnień, wyloguj się i wpisz kod admina jeszcze raz.</p></div>';
+    $('asAdmin').onclick = function () { S.deviceAdmin = true; openDevice(r.device); };
+    Array.prototype.forEach.call(main.querySelectorAll('[data-asg]'), function (b) {
+      b.onclick = function () {
+        call({ action: 'aasguardian', device: r.device, pid: b.getAttribute('data-asg') }).then(function (x) {
+          if (!x.ok) { toast(x.error); return; }
+          guardianRefresh();
+        });
+      };
+    });
   }
 
   function showEmailLogin(reg, canRegister) {

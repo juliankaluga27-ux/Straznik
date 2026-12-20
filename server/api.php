@@ -343,7 +343,9 @@ case 'glogin': {
         $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], '__admin__', hash('sha256', $token), $now + SZ_SESSION_SHORT]);
         $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
         header('Set-Cookie: sz_asession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
-        sz_out(200, ['ok' => true, 'role' => 'admin', 'device' => $code]);
+        $gl = [];
+        foreach ((array)($cfg['people'] ?? []) as $pid => $p) if ((int)($p['rank'] ?? 1) === 2) $gl[] = ['id' => (string)$pid, 'name' => (string)($p['name'] ?? 'Opiekun')];
+        sz_out(200, ['ok' => true, 'role' => 'admin', 'device' => $code, 'guardians' => $gl]);
     }
     $gpid = null;
     if ($d && sz_valid_pin($pin)) {
@@ -471,6 +473,23 @@ case 'ctaskdone': {
     $db->commit();
     sz_notify_requests($db, $d, $cfg);
     sz_out(200, ['ok' => true, 'msg' => $msg]);
+}
+
+case 'aasguardian': {
+    // Admin (zalogowany kodem) wybiera, że z panelu będzie korzystać opiekun: sesja admina zamienia się w sesję tego opiekuna.
+    $code = sz_device_code($req['device'] ?? '');
+    $d = sz_admin_device($db, $code);
+    if (!$d) sz_fail(401, 'Zaloguj się ponownie kodem admina.');
+    $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
+    $gpid = (string)($req['pid'] ?? '');
+    if ((int)($cfg['people'][$gpid]['rank'] ?? 0) !== 2) sz_fail(400, 'Nie ma takiego opiekuna.');
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    $db->prepare('DELETE FROM sz_gsessions WHERE token_hash = ?')->execute([hash('sha256', (string)$_COOKIE['sz_asession'])]);
+    header('Set-Cookie: sz_asession=; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Path=' . $path . '; HttpOnly; SameSite=Strict', false);
+    $token = bin2hex(random_bytes(32));
+    $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], $gpid, hash('sha256', $token), $now + SZ_SESSION_SHORT]);
+    header('Set-Cookie: sz_gsession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
+    sz_out(200, ['ok' => true, 'role' => 'guardian']);
 }
 
 case 'alogout': {

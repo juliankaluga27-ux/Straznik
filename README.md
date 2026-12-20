@@ -84,6 +84,8 @@ Panel webowy (`multiplicatingkid.pl/guarder`) ma jedno okno logowania: **kod urz
 - **kod opiekuna** → panel opiekuna z uprawnieniami nadanymi przez admina,
 - **kod dziecka** → lista zadań dziecka.
 
+Po wpisaniu **kodu admina** pojawia się pytanie „Kto będzie korzystał?”: **Pełne uprawnienia (admin)** albo **Jako opiekun: …**. Wybór opiekuna daje tylko jego uprawnienia, a sesja admina się kończy – tak możesz przekazać telefon albo komputer opiekunowi bez zdradzania mu kodu admina. Żeby wrócić do pełnych uprawnień, wyloguj się i wpisz kod admina jeszcze raz. Gdy nie ma żadnych opiekunów, panel admina otwiera się od razu.
+
 Kod urządzenia jest na iPadzie: Strażnik → Ten iPad. Panel zapamiętuje go w przeglądarce. Link „Konto admina – zaloguj e-mailem” pod formularzem prowadzi do konta admina (wszystkie iPady, dodawanie nowego iPada, ustawienia konta).
 
 ## Nowości w 1.11.0

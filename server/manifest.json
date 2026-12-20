@@ -1,17 +1,17 @@
 {
-  "version": "1.13.0",
+  "version": "1.14.0",
   "date": "2026-12-20",
   "minPhp": "7.0",
   "changes": [
-    "Jedno okno logowania w panelu: kod urządzenia + kod admina, opiekuna albo dziecka"
+    "Po kodzie admina wybór: pełne uprawnienia albo uprawnienia wybranego opiekuna"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
     "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
-    "api.php": "ca5b7f24ba71976b19b228ad5f3789b844eaaa50f03440d8a3b8c09247fabb19",
+    "api.php": "01deb3c13f96c9431255e775481320855dee35757ebc5ff7b5756e12d6d2ac45",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "3d3c9eda14a197a44b9f7d87ecc4850db6e7fa6c481b7b1c7df3c93451b7f2f7",
+    "index.html": "9b399e49a8504c4283ba23a32d520f4d198bbefed76e747688c496daa63dd2a4",
     "lib.php": "b8cf734b9a9b5f4f2cc0ddf5f6dc81a492f965575648b8b5e29ca3ee95290cfe"
   }
 }
