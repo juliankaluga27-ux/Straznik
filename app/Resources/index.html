@@ -1294,7 +1294,12 @@
         return '<label class="' + (wm === o[0] ? 'on' : '') + '"><input type="radio" name="webmode" value="' + o[0] + '"' + (wm === o[0] ? ' checked' : '') + '>' + o[1] + '</label>';
       }).join('') + '</div>' +
       '<textarea id="webList" rows="6" style="width:100%;margin-top:8px" placeholder="youtube.com&#10;tiktok.com">' + esc(web.list || '') + '</textarea>' +
-      '<p class="muted">Jedna strona w linii, np. youtube.com (działa też dla m.youtube.com). W trybie admina wszystko jest dozwolone. Blokada działa w Safari – inne przeglądarki (np. Chrome) zablokuj kodem w zakładce Aplikacje.</p></div>';
+      '<p class="muted">Jedna strona w linii, np. youtube.com (działa też dla m.youtube.com). W trybie admina wszystko jest dozwolone. Blokada działa w Safari – inne przeglądarki (np. Chrome) zablokuj kodem w zakładce Aplikacje.</p>' +
+      '<h3>🔒 Strony wymagające kodu</h3><div id="webCodes">' + webCodesHtml() + '</div>' +
+      '<div class="row" style="gap:6px"><input type="text" id="wcDomain" placeholder="np. youtube.com" style="flex:1"><select id="wcLevel">' +
+        [1, 2, 3].map(function (l) { return '<option value="' + l + '">' + esc(levelName(l)) + '</option>'; }).join('') + '</select><button id="wcAdd">Dodaj</button></div>' +
+      '<label class="row"><span>Po wpisaniu kodu strona otwarta przez (min)</span><input class="short" type="number" min="1" max="240" data-kind="int" data-def="30" data-path="web|unlockMinutes"></label>' +
+      '<p class="muted">Na takiej stronie Safari pokazuje 🔒 i pole na kod. Kod wybranego poziomu albo wyższego otwiera stronę na ustalony czas. Strona z kodem działa też w trybie „Tylko strony z listy”.</p></div>';
     if (!NATIVE) {
       h += '<div class="card"><h2>Ten iPad</h2>' +
         '<label class="row"><span>Nazwa iPada</span><input type="text" id="devName" maxlength="60" value="' + esc(S.data.name || '') + '"></label>' +
@@ -1316,6 +1321,22 @@
     });
     function viewGeneralRadios() { Array.prototype.forEach.call(v.querySelectorAll('#webRadios label'), function (l) { l.className = l.querySelector('input').checked ? 'on' : ''; }); }
     $('webList').onchange = function () { obj(S.cfg, 'web').list = this.value.trim(); markDirty(); };
+    function bindCodes() {
+      Array.prototype.forEach.call(v.querySelectorAll('[data-wcrm]'), function (b) {
+        b.onclick = function () { delete obj(obj(S.cfg, 'web'), 'codes')[b.getAttribute('data-wcrm')]; $('webCodes').innerHTML = webCodesHtml(); bindCodes(); markDirty(); };
+      });
+      Array.prototype.forEach.call(v.querySelectorAll('[data-wclvl]'), function (sel) {
+        sel.onchange = function () { obj(obj(S.cfg, 'web'), 'codes')[sel.getAttribute('data-wclvl')] = int(sel.value, 1); markDirty(); };
+      });
+    }
+    bindCodes();
+    $('wcAdd').onclick = function () {
+      var d = $('wcDomain').value.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '').replace(/\.+$/, '');
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d)) return toast('Wpisz adres strony, np. youtube.com');
+      obj(obj(S.cfg, 'web'), 'codes')[d] = int($('wcLevel').value, 1);
+      $('wcDomain').value = '';
+      $('webCodes').innerHTML = webCodesHtml(); bindCodes(); markDirty();
+    };
     $('noDel').onchange = function () {
       var on = this.checked;
       quick(function (cfg) { cfg.childNoDelete = on; }, on ? 'Usuwanie tylko w trybie admina.' : 'Usuwanie aplikacji dozwolone.');
@@ -1465,6 +1486,16 @@
       if (!/^[a-z0-9][a-z0-9.+-]{1,99}$/.test(id)) return toast('Zły identyfikator pakietu.', true);
       sendCommand('install', { pkg: id }, 'Instalowanie ' + id + ' – wysłane do iPada');
     };
+  }
+
+  function webCodesHtml() {
+    var c = (S.cfg.web || {}).codes || {}, ks = Object.keys(c).sort();
+    if (!ks.length) return '<p class="muted">Brak – dodaj stronę poniżej.</p>';
+    return ks.map(function (d) {
+      return '<div class="pkg"><b>🔒 ' + esc(d) + '</b><span style="display:flex;gap:6px"><select data-wclvl="' + esc(d) + '">' +
+        [1, 2, 3].map(function (l) { return '<option value="' + l + '"' + (int(c[d], 1) === l ? ' selected' : '') + '>' + esc(levelName(l)) + '</option>'; }).join('') +
+        '</select><button class="danger" data-wcrm="' + esc(d) + '">Usuń</button></span></div>';
+    }).join('');
   }
 
   // ---------- Kody jednorazowe ----------

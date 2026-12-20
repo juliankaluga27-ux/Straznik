@@ -1,11 +1,9 @@
 {
-  "version": "1.8.0",
-  "date": "2026-12-18",
+  "version": "1.9.0",
+  "date": "2026-12-20",
   "minPhp": "7.0",
   "changes": [
-    "−5 min i blokada dziecka na dziś (admin i opiekun), blokada całego iPada",
-    "Zakładka Cydia: zdalne instalowanie, aktualizacje, usuwanie, wyszukiwanie",
-    "Restart SpringBoardu i iPada z panelu, autoaktualizacja Strażnika"
+    "Strony w Safari wymagające kodu (dziecko, opiekun albo admin)"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
@@ -13,7 +11,7 @@
     "api.php": "30a7acf0aabbe7620850ac1809e7291c58b1f08df825fbaef68bbac6d59d75e3",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "79e20e386dcf33ea648834a720f81ba5bf477a1e776e7f62cfd59010b767200c",
+    "index.html": "4445c191c516432e8c8222e7721edcd4d988e392fdcd0e40be0a30d62a81bce1",
     "lib.php": "57265a69b176c27f6ead7e3598994dd3c4b88e8ca43acb1004a6c4450c7bc913"
   }
 }

@@ -146,9 +146,28 @@ static void SZWriteWebRules(void) {
     NSString *list = [web[@"list"] isKindOfClass:[NSString class]] ? web[@"list"] : @"";
     NSString *admin = gConfig[@"pins"][@"3"];
     BOOL on = SZBool(gConfig[@"enabled"], YES) && [admin isKindOfClass:[NSString class]] && admin.length > 0 && !gAdminMode;
-    NSDictionary *rules = @{ @"mode": on ? mode : @"off", @"list": list, @"at": [NSDate date] };
+    // Strony z kodem: { domena: poziom 1–3 } i skróty kodów osób według rangi (do sprawdzenia w Safari).
+    NSMutableDictionary *codes = [NSMutableDictionary dictionary];
+    NSDictionary *inCodes = [web[@"codes"] isKindOfClass:[NSDictionary class]] ? web[@"codes"] : @{};
+    for (NSString *d in inCodes) {
+        NSInteger lvl = MAX(1, MIN(3, SZInt(inCodes[d], 1)));
+        NSString *k = [[d lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if ([k hasPrefix:@"www."]) k = [k substringFromIndex:4];
+        if ([k rangeOfString:@"."].location != NSNotFound) codes[k] = @(lvl);
+    }
+    NSMutableDictionary *hashes = [NSMutableDictionary dictionary];
+    NSDictionary *people = [gConfig[@"people"] isKindOfClass:[NSDictionary class]] ? gConfig[@"people"] : @{};
+    for (NSString *pid in people) {
+        NSString *h = people[pid][@"pin"];
+        if ([h isKindOfClass:[NSString class]] && h.length) hashes[h] = @(MAX(1, MIN(2, SZInt(people[pid][@"rank"], 1))));
+    }
+    for (NSString *k in @[@"3", @"mode"]) { NSString *h = gConfig[@"pins"][k]; if ([h isKindOfClass:[NSString class]] && h.length) hashes[h] = @3; }
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (NSInteger l = 1; l <= 3; l++) names[[NSString stringWithFormat:@"%ld", (long)l]] = SZLevelName(gConfig, l);
+    NSDictionary *rules = @{ @"mode": on ? mode : @"off", @"list": list, @"codes": on ? codes : @{}, @"pins": hashes, @"names": names,
+                             @"unlockMinutes": @(MAX(1, MIN(240, SZInt(web[@"unlockMinutes"], 30)))) };
     NSDictionary *old = [NSDictionary dictionaryWithContentsOfFile:SZ_WEB_PATH];
-    if ([old[@"mode"] isEqual:rules[@"mode"]] && [old[@"list"] isEqual:list]) return;
+    if ([old isEqual:rules]) return;
     [rules writeToFile:SZ_WEB_PATH atomically:YES];
 }
 
@@ -2576,7 +2595,7 @@ static SZTimerTarget *gTimerTarget;
 
 %end // group SB
 
-#pragma mark - Safari: blokada stron
+#pragma mark - Safari: blokada stron i strony z kodem
 
 @interface NSObject (SZSafari)
 - (NSURLRequest *)request;
@@ -2587,6 +2606,20 @@ static SZTimerTarget *gTimerTarget;
 static NSDictionary *gWebRules;
 static NSDate *gWebRulesAt;
 static NSArray *gWebList;
+static NSMutableDictionary *gWebUnlocked;   // domena → czas (CFAbsoluteTime), do kiedy odblokowana kodem
+static NSInteger gWebFails;
+static CFAbsoluteTime gWebLockUntil;
+
+static NSString *SZCleanDomain(NSString *raw) {
+    NSString *d = [raw lowercaseString];
+    NSRange r = [d rangeOfString:@"://"];
+    if (r.location != NSNotFound) d = [d substringFromIndex:r.location + 3];
+    r = [d rangeOfString:@"/"];
+    if (r.location != NSNotFound) d = [d substringToIndex:r.location];
+    if ([d hasPrefix:@"www."]) d = [d substringFromIndex:4];
+    while ([d hasSuffix:@"."]) d = [d substringToIndex:d.length - 1];
+    return [d rangeOfString:@"."].location != NSNotFound ? d : nil;
+}
 
 // Reguły zapisuje SpringBoard; czytamy ponownie, gdy plik się zmieni.
 static NSDictionary *SZWebRules(void) {
@@ -2596,52 +2629,123 @@ static NSDictionary *SZWebRules(void) {
         gWebRules = [NSDictionary dictionaryWithContentsOfFile:SZ_WEB_PATH] ?: @{};
         gWebRulesAt = m;
         NSMutableArray *list = [NSMutableArray array];
-        NSString *text = [gWebRules[@"list"] isKindOfClass:[NSString class]] ? [gWebRules[@"list"] lowercaseString] : @"";
+        NSString *text = [gWebRules[@"list"] isKindOfClass:[NSString class]] ? gWebRules[@"list"] : @"";
         NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"\n\r,; \t"];
         for (NSString *raw in [text componentsSeparatedByCharactersInSet:seps]) {
-            NSString *d = raw;
-            NSRange r = [d rangeOfString:@"://"];
-            if (r.location != NSNotFound) d = [d substringFromIndex:r.location + 3];
-            r = [d rangeOfString:@"/"];
-            if (r.location != NSNotFound) d = [d substringToIndex:r.location];
-            if ([d hasPrefix:@"www."]) d = [d substringFromIndex:4];
-            while ([d hasSuffix:@"."]) d = [d substringToIndex:d.length - 1];
-            if ([d rangeOfString:@"."].location != NSNotFound) [list addObject:d];
+            NSString *d = SZCleanDomain(raw);
+            if (d) [list addObject:d];
         }
         gWebList = list;
     }
     return gWebRules;
 }
 
-// YES = strona zablokowana (tryb „block”: z listy; tryb „allow”: wszystko spoza listy).
-static BOOL SZWebBlocked(NSURL *url) {
+static BOOL SZHostIn(NSString *host, NSString *d) { return [host isEqualToString:d] || [host hasSuffix:[@"." stringByAppendingString:d]]; }
+
+// Domena z listy „strony z kodem” pasująca do adresu (najdłuższa) albo nil.
+static NSString *SZCodeDomain(NSString *host, NSInteger *level) {
+    NSDictionary *codes = [SZWebRules()[@"codes"] isKindOfClass:[NSDictionary class]] ? SZWebRules()[@"codes"] : @{};
+    NSString *best = nil;
+    for (NSString *d in codes) if (SZHostIn(host, d) && d.length > best.length) best = d;
+    if (best && level) *level = MAX(1, MIN(3, SZInt(codes[best], 1)));
+    return best;
+}
+
+typedef NS_ENUM(NSInteger, SZWebVerdict) { SZWebOK, SZWebBlocked, SZWebNeedsCode };
+
+static SZWebVerdict SZWebCheck(NSURL *url, NSString **domain, NSInteger *level) {
     NSString *scheme = url.scheme.lowercaseString;
-    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return NO;
-    NSString *mode = SZWebRules()[@"mode"];
-    BOOL block = [mode isEqual:@"block"], allow = [mode isEqual:@"allow"];
-    if (!block && !allow) return NO;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return SZWebOK;
     NSString *host = url.host.lowercaseString;
-    if (!host.length) return NO;
-    BOOL listed = NO;
-    for (NSString *d in gWebList) {
-        if ([host isEqualToString:d] || [host hasSuffix:[@"." stringByAppendingString:d]]) { listed = YES; break; }
+    if (!host.length) return SZWebOK;
+    if ([host hasPrefix:@"www."]) host = [host substringFromIndex:4];
+    NSString *mode = SZWebRules()[@"mode"];
+    NSString *cd = SZCodeDomain(host, level);
+    if ([mode isEqual:@"block"] || [mode isEqual:@"allow"]) {
+        BOOL listed = NO;
+        for (NSString *d in gWebList) if (SZHostIn(host, d)) { listed = YES; break; }
+        BOOL blocked = [mode isEqual:@"block"] ? listed : !listed;
+        if (blocked && !cd) return SZWebBlocked; // strona z kodem działa też w trybie „tylko z listy”
     }
-    return block ? listed : !listed;
+    if (!cd) return SZWebOK;
+    if (domain) *domain = cd;
+    if ([gWebUnlocked[cd] doubleValue] > CFAbsoluteTimeGetCurrent()) return SZWebOK;
+    return SZWebNeedsCode;
+}
+
+static NSString *SZEsc(NSString *s) {
+    return [[[[s ?: @"" stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"] stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"]
+             stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"] stringByReplacingOccurrencesOfString:@"\"" withString:@"&quot;"];
+}
+
+static NSString *SZPageShell(NSString *body) {
+    return [NSString stringWithFormat:@"<!doctype html><html lang=\"pl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>Strażnik</title></head><body style=\"margin:0;font:18px -apple-system,Helvetica,sans-serif;background:#13203a;color:#fff;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center\"><div style=\"padding:30px;max-width:420px\">%@</div></body></html>", body];
 }
 
 static NSString *SZBlockedHTML(NSURL *u) {
-    NSString *host = [[[u.host ?: @"" stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"] stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"] stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
-    return [NSString stringWithFormat:@"<!doctype html><html lang=\"pl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<title>Strona zablokowana</title></head><body style=\"margin:0;font:18px -apple-system,Helvetica,sans-serif;background:#13203a;color:#fff;"
-            "display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center\"><div style=\"padding:30px\">"
-            "<div style=\"font-size:72px\">🛡️</div><h1 style=\"font-size:26px\">Ta strona jest zablokowana</h1>"
-            "<p style=\"opacity:.8\">%@</p><p style=\"opacity:.8\">Strażnik nie pozwala jej otworzyć.<br>Poproś rodzica, jeśli jest potrzebna.</p></div></body></html>", host];
+    return SZPageShell([NSString stringWithFormat:@"<div style=\"font-size:72px\">🛡️</div><h1 style=\"font-size:26px\">Ta strona jest zablokowana</h1>"
+            "<p style=\"opacity:.8\">%@</p><p style=\"opacity:.8\">Strażnik nie pozwala jej otworzyć.<br>Poproś rodzica, jeśli jest potrzebna.</p>", SZEsc(u.host)]);
 }
 
-static NSURL *SZBlockedDataURL(NSURL *u) {
-    NSString *enc = [SZBlockedHTML(u) stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
+// Ekran z polem na kod; wysłanie kodu to przejście na adres x-straznik-unlock:, które przechwytujemy niżej.
+static NSString *SZCodeHTML(NSURL *u, NSString *domain, NSInteger level, NSString *error) {
+    NSString *name = SZWebRules()[@"names"][SZKey(level)] ?: @"";
+    NSString *who = level >= 3 ? @"kodu admina" : level == 2 ? [NSString stringWithFormat:@"kodu poziomu „%@” lub wyższego", name] : @"Twojego kodu";
+    NSInteger mins = SZInt(SZWebRules()[@"unlockMinutes"], 30);
+    NSString *target = [u.absoluteString stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet alphanumericCharacterSet]] ?: @"";
+    NSString *body = [NSString stringWithFormat:
+        @"<div style=\"font-size:64px\">🔒</div><h1 style=\"font-size:24px;margin:10px 0\">Ta strona wymaga %@</h1>"
+         "<p style=\"opacity:.8\">%@</p>"
+         "%@"
+         "<form onsubmit=\"var c=document.getElementById('c').value;if(!c)return false;location.href='x-straznik-unlock:%@/'+encodeURIComponent(c)+'/%@';return false;\">"
+         "<input id=\"c\" type=\"password\" inputmode=\"numeric\" pattern=\"[0-9]*\" autocomplete=\"off\" maxlength=\"15\" autofocus "
+         "style=\"font-size:28px;text-align:center;letter-spacing:6px;width:220px;padding:12px;border-radius:12px;border:0;margin:12px 0\"><br>"
+         "<button style=\"font-size:20px;padding:12px 36px;border-radius:12px;border:0;background:#3b82f6;color:#fff\">Otwórz</button></form>"
+         "<p style=\"opacity:.6;font-size:14px;margin-top:18px\">Po wpisaniu kodu strona będzie otwarta przez %ld min.</p>",
+        who, SZEsc(domain), error.length ? [NSString stringWithFormat:@"<p style=\"color:#ff8a8a\">%@</p>", SZEsc(error)] : @"",
+        SZEsc(domain), target, (long)mins];
+    return SZPageShell(body);
+}
+
+static NSURL *SZDataURL(NSString *html) {
+    NSString *enc = [html stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
     enc = [enc stringByReplacingOccurrencesOfString:@"#" withString:@"%23"];
     return [NSURL URLWithString:[@"data:text/html;charset=utf-8," stringByAppendingString:enc]];
+}
+
+static void SZLoadHTML(id webView, NSString *html) {
+    if ([webView respondsToSelector:@selector(loadHTMLString:baseURL:)])
+        ((id (*)(id, SEL, NSString *, NSURL *))objc_msgSend)(webView, @selector(loadHTMLString:baseURL:), html, nil);
+}
+
+// x-straznik-unlock:<domena>/<kod>/<adres docelowy (zakodowany)>
+static void SZHandleUnlock(id webView, NSURL *u) {
+    NSString *rest = [u.absoluteString substringFromIndex:[@"x-straznik-unlock:" length]];
+    NSArray *p = [rest componentsSeparatedByString:@"/"];
+    if (p.count < 3) return;
+    NSString *domain = [p[0] stringByRemovingPercentEncoding] ?: @"";
+    NSString *code = [p[1] stringByRemovingPercentEncoding] ?: @"";
+    NSString *targetStr = [[[p subarrayWithRange:NSMakeRange(2, p.count - 2)] componentsJoinedByString:@"/"] stringByRemovingPercentEncoding] ?: @"";
+    NSURL *target = [NSURL URLWithString:targetStr];
+    NSInteger level = 1;
+    NSString *cd = target ? SZCodeDomain([target.host.lowercaseString hasPrefix:@"www."] ? [target.host.lowercaseString substringFromIndex:4] : target.host.lowercaseString, &level) : nil;
+    if (!target || !cd || ![cd isEqualToString:domain]) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now < gWebLockUntil) { SZLoadHTML(webView, SZCodeHTML(target, cd, level, @"Za dużo prób. Spróbuj za minutę.")); return; }
+    NSString *h = SZHashPIN(code);
+    NSInteger got = h ? SZInt(SZWebRules()[@"pins"][h], 0) : 0;
+    if (got < level) {
+        if (++gWebFails >= 5) { gWebFails = 0; gWebLockUntil = now + 60; }
+        SZLoadHTML(webView, SZCodeHTML(target, cd, level, got ? @"Ten kod ma za niski poziom." : @"Zły kod."));
+        return;
+    }
+    gWebFails = 0;
+    if (!gWebUnlocked) gWebUnlocked = [NSMutableDictionary dictionary];
+    gWebUnlocked[cd] = @(now + MAX(1, SZInt(SZWebRules()[@"unlockMinutes"], 30)) * 60.0);
+    if ([webView respondsToSelector:@selector(loadRequest:)])
+        ((id (*)(id, SEL, NSURLRequest *))objc_msgSend)(webView, @selector(loadRequest:), [NSURLRequest requestWithURL:target]);
 }
 
 %group Safari
@@ -2651,11 +2755,19 @@ static NSURL *SZBlockedDataURL(NSURL *u) {
 // Każde przejście na stronę (link, adres, przekierowanie, ramki) w Safari z iOS 8–10.
 - (void)webView:(id)webView decidePolicyForNavigationAction:(id)action decisionHandler:(void (^)(NSInteger))handler {
     NSURL *u = [action respondsToSelector:@selector(request)] ? [[action request] URL] : nil;
-    if (u && SZWebBlocked(u)) {
+    if ([u.scheme.lowercaseString isEqualToString:@"x-straznik-unlock"]) {
+        handler(0);
+        SZHandleUnlock(webView, u);
+        return;
+    }
+    NSString *domain = nil;
+    NSInteger level = 1;
+    SZWebVerdict v = u ? SZWebCheck(u, &domain, &level) : SZWebOK;
+    if (v != SZWebOK) {
         handler(0); // WKNavigationActionPolicyCancel
         id frame = [action respondsToSelector:@selector(targetFrame)] ? [action targetFrame] : nil;
         BOOL main = !frame || ([frame respondsToSelector:@selector(isMainFrame)] && [frame isMainFrame]);
-        if (main && [webView respondsToSelector:@selector(loadHTMLString:baseURL:)]) ((id (*)(id, SEL, NSString *, NSURL *))objc_msgSend)(webView, @selector(loadHTMLString:baseURL:), SZBlockedHTML(u), nil);
+        if (main) SZLoadHTML(webView, v == SZWebBlocked ? SZBlockedHTML(u) : SZCodeHTML(u, domain, level, nil));
         return;
     }
     %orig;
@@ -2663,7 +2775,13 @@ static NSURL *SZBlockedDataURL(NSURL *u) {
 
 // Adres wpisany w pasku albo otwarty z innej aplikacji.
 - (void)loadURL:(NSURL *)url userDriven:(BOOL)userDriven {
-    if ([url isKindOfClass:[NSURL class]] && SZWebBlocked(url)) { %orig(SZBlockedDataURL(url), userDriven); return; }
+    if ([url isKindOfClass:[NSURL class]]) {
+        NSString *domain = nil;
+        NSInteger level = 1;
+        SZWebVerdict v = SZWebCheck(url, &domain, &level);
+        if (v == SZWebBlocked) { %orig(SZDataURL(SZBlockedHTML(url)), userDriven); return; }
+        if (v == SZWebNeedsCode) { %orig(SZDataURL(SZCodeHTML(url, domain, level, nil)), userDriven); return; }
+    }
     %orig;
 }
 
