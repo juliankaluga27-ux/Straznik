@@ -77,11 +77,14 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
-## Logowanie admina kodem iPada (od 1.12.0)
+## Logowanie w panelu (od 1.13.0)
 
-W panelu webowym (`multiplicatingkid.pl/guarder`) admin może zalogować się na dwa sposoby:
-- **e-mailem i hasłem** (zakładka Admin) – widzi wtedy wszystkie swoje iPady i ustawienia konta;
-- **kodem iPada** – w zakładce **Opiekun** wpisuje kod urządzenia i swój kod admina (albo kod trybu admina). Dostaje pełny panel tego jednego iPada, bez e-maila. Tak jest wygodniej, gdy chcesz szybko coś zmienić na konkretnym iPadzie. Tym sposobem nie dodasz nowego iPada ani nie zmienisz konta – to robi się po zalogowaniu e-mailem.
+Panel webowy (`multiplicatingkid.pl/guarder`) ma jedno okno logowania: **kod urządzenia + Twój kod**. Strażnik sam rozpoznaje, kim jesteś:
+- **kod admina** (albo kod trybu admina) → pełny panel tego iPada,
+- **kod opiekuna** → panel opiekuna z uprawnieniami nadanymi przez admina,
+- **kod dziecka** → lista zadań dziecka.
+
+Kod urządzenia jest na iPadzie: Strażnik → Ten iPad. Panel zapamiętuje go w przeglądarce. Link „Konto admina – zaloguj e-mailem” pod formularzem prowadzi do konta admina (wszystkie iPady, dodawanie nowego iPada, ustawienia konta).
 
 ## Nowości w 1.11.0
 

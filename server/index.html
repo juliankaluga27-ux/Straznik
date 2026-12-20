@@ -487,7 +487,10 @@
       S.me = r;
       if (!r.user) {
         // Może to opiekun z aktywną sesją?
-        call({ action: 'gget' }).then(function (g) { if (g.ok) showGuardian(g); else showAuth('login', r.registration); });
+        call({ action: 'gget' }).then(function (g) {
+          if (g.ok) { showGuardian(g); return; }
+          call({ action: 'cget' }).then(function (c) { if (c.ok) showChild(c); else showAuth('login', r.registration); });
+        });
         return;
       }
       if (S.device && r.devices.some(function (d) { return d.code === S.device; })) openDevice(S.device);
@@ -528,18 +531,54 @@
     S.dirty = false; $('savebar').classList.remove('show');
   }
 
+  // Jedno miejsce logowania: kod urządzenia + kod (admin, opiekun albo dziecko – rozpoznaje się samo).
   function showAuth(mode, canRegister) {
+    if (canRegister === undefined && S.me) canRegister = S.me.registration;
+    if (mode === 'email' || mode === 'register') { showEmailLogin(mode === 'register', canRegister); return; }
+    showCodeLogin(canRegister);
+  }
+  function showGuardianLogin(canRegister) { showCodeLogin(canRegister); }
+  function showChildLogin(canRegister) { showCodeLogin(canRegister); }
+
+  function showCodeLogin(canRegister) {
     S.screen = 'auth'; headerFor(null);
-    if (mode === 'guardian') { showGuardianLogin(canRegister); return; }
-    var reg = mode === 'register';
-    main.innerHTML = '<div class="tabs2"><button class="primary">Admin</button><button id="toG">Opiekun</button><button id="toC">Dziecko</button></div>' +
-      '<div class="card"><h2>' + (reg ? 'Załóż konto' : 'Zaloguj się') + '</h2>' +
+    var last = ''; try { last = localStorage.getItem('szDevice') || ''; } catch (e) {}
+    main.innerHTML = '<div class="card"><h2>Zaloguj się</h2>' +
+      '<p class="muted">Wpisz kod urządzenia i swój kod. Działa kod admina, opiekuna i dziecka – Strażnik sam rozpozna, kim jesteś.</p>' +
+      '<label class="row"><span>Kod urządzenia</span><input id="lcode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345" value="' + esc(last) + '"></label>' +
+      '<label class="row"><span>Twój kod</span><input id="lpin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off"></label>' +
+      '<p class="err" id="lErr"></p><button class="primary" id="lBtn">Zaloguj</button></div>' +
+      '<p class="muted" style="text-align:center">Kod urządzenia jest na iPadzie: Strażnik → Ten iPad.<br>' +
+      '<a href="#" id="toEmail">Konto admina – zaloguj e-mailem</a></p>';
+    function go() {
+      var code = $('lcode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      $('lBtn').disabled = true;
+      call({ action: 'glogin', device: code, pin: $('lpin').value }).then(function (r) {
+        $('lBtn').disabled = false;
+        if (!r.ok) { $('lErr').textContent = r.error; $('lpin').value = ''; return; }
+        try { localStorage.setItem('szDevice', code); } catch (e) {}
+        if (r.role === 'admin') { S.deviceAdmin = true; openDevice(r.device); }
+        else if (r.role === 'child') childRefresh();
+        else guardianRefresh();
+      });
+    }
+    $('lBtn').onclick = go;
+    $('lpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
+    $('toEmail').onclick = function (e) { e.preventDefault(); showEmailLogin(false, canRegister); };
+    (last ? $('lpin') : $('lcode')).focus();
+  }
+
+  function showEmailLogin(reg, canRegister) {
+    S.screen = 'auth'; headerFor(null);
+    main.innerHTML = '<div class="card"><h2>' + (reg ? 'Załóż konto admina' : 'Konto admina') + '</h2>' +
+      '<p class="muted">Logowanie e-mailem pokazuje wszystkie Twoje iPady i ustawienia konta. Tu też dodajesz nowy iPad.</p>' +
       '<label class="row"><span>E-mail</span><input id="email" type="email" autocomplete="username"></label>' +
       '<label class="row"><span>Hasło' + (reg ? ' (min. 8 znaków)' : '') + '</span><input id="pass" type="password" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></label>' +
       (reg ? '<label class="row"><span>Powtórz hasło</span><input id="pass2" type="password" autocomplete="new-password"></label>' : '') +
       '<label class="row"><span>Zapamiętaj mnie na 30 dni</span><input id="remember" type="checkbox"></label>' +
       '<p class="err" id="authErr"></p><button class="primary" id="authBtn">' + (reg ? 'Załóż konto' : 'Zaloguj') + '</button> ' +
-      (canRegister ? '<button id="switchBtn">' + (reg ? 'Mam już konto' : 'Załóż konto') + '</button>' : '') + '</div>';
+      (canRegister ? '<button id="switchBtn">' + (reg ? 'Mam już konto' : 'Załóż konto') + '</button>' : '') + '</div>' +
+      '<p class="muted" style="text-align:center"><a href="#" id="toCode">← Zaloguj kodem</a></p>';
     function go() {
       var e = $('email').value.trim(), p = $('pass').value;
       if (reg && p !== $('pass2').value) { $('authErr').textContent = 'Hasła się różnią.'; return; }
@@ -552,47 +591,8 @@
     }
     $('authBtn').onclick = go;
     $('pass').addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.keyCode === 13) && !reg) go(); });
-    if ($('switchBtn')) $('switchBtn').onclick = function () { showAuth(reg ? 'login' : 'register', canRegister); };
-    $('toG').onclick = function () { showAuth('guardian', canRegister); };
-    $('toC').onclick = function () { showChildLogin(canRegister); };
-  }
-
-  function showGuardianLogin(canRegister) {
-    main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button class="primary">Opiekun</button><button id="toC">Dziecko</button></div>' +
-      '<div class="card"><h2>Logowanie opiekuna</h2><p class="muted">Kod urządzenia dostaniesz od admina (na iPadzie: Strażnik → Ten iPad). Do tego Twój kod opiekuna. Admin może tu wpisać swój kod admina, żeby zarządzać tym iPadem bez e-maila.</p>' +
-      '<label class="row"><span>Kod urządzenia</span><input id="gcode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
-      '<label class="row"><span>Twój kod opiekuna</span><input id="gpin" type="password" inputmode="numeric" maxlength="8"></label>' +
-      '<p class="err" id="gErr"></p><button class="primary" id="gBtn">Zaloguj</button></div>';
-    $('toA').onclick = function () { showAuth('login', canRegister); };
-    function go() {
-      call({ action: 'glogin', device: $('gcode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin: $('gpin').value }).then(function (r) {
-        if (!r.ok) { $('gErr').textContent = r.error; return; }
-        if (r.role === 'admin') { S.deviceAdmin = true; openDevice(r.device); return; }
-        guardianRefresh();
-      });
-    }
-    $('gBtn').onclick = go;
-    $('gpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
-    $('toC').onclick = function () { showChildLogin(canRegister); };
-  }
-
-  function showChildLogin(canRegister) {
-    S.screen = 'auth'; headerFor(null);
-    main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button id="toG2">Opiekun</button><button class="primary">Dziecko</button></div>' +
-      '<div class="card"><h2>Twoje zadania</h2><p class="muted">Wpisz kod urządzenia i swój kod, żeby zobaczyć zadania i zgłosić wykonane.</p>' +
-      '<label class="row"><span>Kod urządzenia</span><input id="ccode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
-      '<label class="row"><span>Twój kod</span><input id="cpin" type="password" inputmode="numeric" maxlength="8"></label>' +
-      '<p class="err" id="cErr"></p><button class="primary" id="cBtn">Zaloguj</button></div>';
-    $('toA').onclick = function () { showAuth('login', canRegister); };
-    $('toG2').onclick = function () { showAuth('guardian', canRegister); };
-    function go() {
-      call({ action: 'clogin', device: $('ccode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin: $('cpin').value }).then(function (r) {
-        if (!r.ok) { $('cErr').textContent = r.error; return; }
-        childRefresh();
-      });
-    }
-    $('cBtn').onclick = go;
-    $('cpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
+    if ($('switchBtn')) $('switchBtn').onclick = function () { showEmailLogin(!reg, canRegister); };
+    $('toCode').onclick = function (e) { e.preventDefault(); showCodeLogin(canRegister); };
   }
 
   function childRefresh() { return call({ action: 'cget' }).then(function (c) { if (c.ok) showChild(c); else if (NATIVE) nativeLock(c.error); else showChildLogin(); }); }

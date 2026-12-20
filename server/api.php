@@ -351,9 +351,23 @@ case 'glogin': {
             if ((int)($p['rank'] ?? 1) === 2 && !empty($p['pin']) && hash_equals((string)$p['pin'], sz_pin_hash($pin))) { $gpid = (string)$pid; break; }
         }
     }
+    if (!$gpid && $d && sz_valid_pin($pin)) {
+        // Kod dziecka w tym samym miejscu → lista zadań dziecka.
+        foreach ((array)($cfg['people'] ?? []) as $pid => $p) {
+            if ((int)($p['rank'] ?? 1) === 1 && !empty($p['pin']) && hash_equals((string)$p['pin'], sz_pin_hash($pin))) {
+                sz_clear_fails('glogin', $code);
+                $token = bin2hex(random_bytes(32));
+                $db->prepare('DELETE FROM sz_gsessions WHERE expires_at < ?')->execute([$now]);
+                $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], (string)$pid, hash('sha256', $token), $now + SZ_SESSION_SHORT]);
+                $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+                header('Set-Cookie: sz_csession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
+                sz_out(200, ['ok' => true, 'role' => 'child', 'device' => $code]);
+            }
+        }
+    }
     if (!$gpid) {
         sz_record_fail('glogin', $code); sz_record_fail('glogin-ip', sz_ip());
-        sz_fail(403, 'Błędny kod urządzenia albo kod opiekuna.');
+        sz_fail(403, 'Błędny kod urządzenia albo kod.');
     }
     sz_clear_fails('glogin', $code);
     $token = bin2hex(random_bytes(32));
@@ -361,7 +375,7 @@ case 'glogin': {
     $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], $gpid, hash('sha256', $token), $now + SZ_SESSION_SHORT]);
     $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
     header('Set-Cookie: sz_gsession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
-    sz_out(200, ['ok' => true, 'role' => 'guardian']);
+    sz_out(200, ['ok' => true, 'role' => 'guardian', 'device' => $code]);
 }
 
 case 'glogout': {
