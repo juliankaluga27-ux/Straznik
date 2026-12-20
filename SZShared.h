@@ -158,7 +158,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.10.0"
+#define SZ_VERSION            @"1.11.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"
@@ -193,6 +193,7 @@ static inline NSString *SZFormatDeviceCode(NSString *code) {
 #define SZ_APPS_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.apps.plist"
 #define SZ_DONE_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.done.plist"
 #define SZ_HISTORY_PATH       @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.history.plist"
+#define SZ_ALERTS_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.alerts.plist"
 
 #pragma mark - Kod blokady iPada dla trybu admina
 // Kod blokady iPada jest zaszyfrowany kluczem z kodu trybu admina. Bez kodu admina nie da się go odczytać.

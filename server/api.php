@@ -49,7 +49,7 @@ $db = sz_db();
 $now = sz_now();
 
 // Akcje przeglądarki muszą przyjść z naszej strony (ochrona przed CSRF obok SameSite=Strict).
-if ($action !== 'sync') {
+if ($action !== 'sync' && $action !== 'photo') {
     $xr = $_SERVER['HTTP_X_REQUESTED_WITH'] ?? '';
     if ($xr !== 'Straznik') sz_fail(403, 'Niedozwolone zapytanie.');
 }
@@ -65,6 +65,25 @@ function device_for_user(PDO $db, int $userId, string $code, bool $lock = false)
 switch ($action) {
 
 // ================= iPad =================
+case 'photo': {
+    // iPad wysyła zdjęcie zrobione po błędnych kodach (base64 JPEG).
+    $code = sz_device_code($req['device'] ?? '');
+    $token = (string)($req['token'] ?? '');
+    if (!preg_match('/^[0-9a-f]{64}$/', $token)) sz_fail(400, 'Token.');
+    $st = $db->prepare('SELECT * FROM sz_devices WHERE code = ?');
+    $st->execute([$code]);
+    $d = $st->fetch();
+    if (!$d || !hash_equals((string)$d['token_hash'], hash('sha256', $token))) sz_fail(403, 'Zły token.');
+    $img = (string)($req['image'] ?? '');
+    if (strlen($img) < 32 || strlen($img) > 800000 || !preg_match('#^[A-Za-z0-9+/=]+$#', $img)) sz_fail(400, 'Złe zdjęcie.');
+    $db->prepare('INSERT INTO sz_photos (device_id, reason, image, at, created) VALUES (?, ?, ?, ?, ?)')
+       ->execute([(int)$d['id'], sz_cut((string)($req['reason'] ?? ''), 80), $img, (int)($req['at'] ?? $now), $now]);
+    // Trzymamy najwyżej 20 ostatnich zdjęć na iPad.
+    $db->prepare('DELETE FROM sz_photos WHERE device_id = ? AND id NOT IN (SELECT id FROM (SELECT id FROM sz_photos WHERE device_id = ? ORDER BY id DESC LIMIT 20) t)')
+       ->execute([(int)$d['id'], (int)$d['id']]);
+    sz_out(200, ['ok' => true]);
+    break;
+}
 case 'sync': {
     $code = sz_device_code($req['device'] ?? '');
     $token = (string)($req['token'] ?? '');
@@ -102,6 +121,10 @@ case 'sync': {
     if (is_array($req['history'] ?? null)) { $sets[] = 'history = ?'; $vals[] = sz_json_encode(array_slice($req['history'], -60, null, true)); }
     if (is_array($req['packages'] ?? null)) { $sets[] = 'packages = ?'; $vals[] = sz_json_encode(array_slice($req['packages'], 0, 2000)); }
     if (is_array($req['cydia'] ?? null)) { $sets[] = 'cydia = ?'; $vals[] = sz_json_encode($req['cydia']); }
+    if (is_array($req['live'] ?? null)) { $sets[] = 'live = ?'; $vals[] = sz_json_encode($req['live']); }
+    if (is_array($req['location'] ?? null)) { $sets[] = 'location = ?'; $vals[] = sz_json_encode($req['location']); }
+    $newAlerts = is_array($req['alerts'] ?? null) ? $req['alerts'] : null;
+    if ($newAlerts !== null) { $sets[] = 'alerts = ?'; $vals[] = sz_json_encode(array_slice($newAlerts, -50)); }
     $vals[] = $code;
     $db->prepare('UPDATE sz_devices SET ' . implode(', ', $sets) . ' WHERE code = ?')->execute($vals);
     $db->commit();
@@ -111,6 +134,7 @@ case 'sync': {
         $st->execute([$code]);
         if ($row = $st->fetch()) sz_notify_requests($db, $row, $newCfg);
     }
+    if ($newAlerts) { $st = $db->prepare('SELECT * FROM sz_devices WHERE code = ?'); $st->execute([$code]); if ($row = $st->fetch()) sz_notify_alerts($db, $row); }
     sz_out(200, $resp);
 }
 
@@ -257,6 +281,10 @@ case 'get': {
         'history' => sz_json_decode($d['history'] ?? '') ?: new stdClass(),
         'packages' => sz_json_decode($d['packages'] ?? '') ?: [],
         'cydia' => sz_json_decode($d['cydia'] ?? '') ?: new stdClass(),
+        'live' => sz_json_decode($d['live'] ?? '') ?: new stdClass(),
+        'location' => sz_json_decode($d['location'] ?? '') ?: new stdClass(),
+        'alerts' => sz_json_decode($d['alerts'] ?? '') ?: [],
+        'photos' => sz_recent_photos($db, (int)$d['id']),
     ]);
 }
 
@@ -349,6 +377,59 @@ case 'gdecide': {
     $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
     $db->commit();
     if ($action === 'grequest' || $action === 'gdecide') sz_notify_requests($db, $d, $cfg);
+    sz_out(200, ['ok' => true, 'msg' => $msg]);
+}
+
+case 'clogin': {
+    // Logowanie dziecka (kod urządzenia + kod dziecka) do listy zadań.
+    $code = sz_device_code($req['device'] ?? '');
+    if (sz_limited('clogin-ip', sz_ip(), 30, 3600) || sz_limited('clogin', $code, 5, 900)) sz_fail(429, 'Za dużo prób. Spróbuj za 15 minut.');
+    $st = $db->prepare('SELECT id, config FROM sz_devices WHERE code = ?');
+    $st->execute([$code]);
+    $d = $st->fetch();
+    $cfg = $d ? sz_migrate_people(sz_json_decode($d['config']) ?: []) : [];
+    $pin = (string)($req['pin'] ?? '');
+    $cpid = null;
+    if ($d && sz_valid_pin($pin)) {
+        foreach ((array)($cfg['people'] ?? []) as $pid => $p) {
+            if ((int)($p['rank'] ?? 1) === 1 && !empty($p['pin']) && hash_equals((string)$p['pin'], sz_pin_hash($pin))) { $cpid = (string)$pid; break; }
+        }
+    }
+    if (!$cpid) { sz_record_fail('clogin', $code); sz_record_fail('clogin-ip', sz_ip()); sz_fail(403, 'Błędny kod urządzenia albo kod dziecka.'); }
+    sz_clear_fails('clogin', $code);
+    $token = bin2hex(random_bytes(32));
+    $db->prepare('DELETE FROM sz_gsessions WHERE expires_at < ?')->execute([$now]);
+    $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], $cpid, hash('sha256', $token), $now + SZ_SESSION_SHORT]);
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    header('Set-Cookie: sz_csession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
+    sz_out(200, ['ok' => true, 'role' => 'child']);
+}
+case 'clogout': {
+    $t = (string)($_COOKIE['sz_csession'] ?? '');
+    if ($t !== '') $db->prepare('DELETE FROM sz_gsessions WHERE token_hash = ?')->execute([hash('sha256', $t)]);
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    header('Set-Cookie: sz_csession=; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Path=' . $path . '; HttpOnly; SameSite=Strict', false);
+    sz_out(200, ['ok' => true]);
+}
+case 'cget':
+case 'ctaskdone': {
+    $t = (string)($_COOKIE['sz_csession'] ?? '');
+    if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się kodem dziecka.');
+    $db->beginTransaction();
+    $st = $db->prepare('SELECT d.*, g.pid AS cpid FROM sz_gsessions g JOIN sz_devices d ON d.id = g.device_id WHERE g.token_hash = ? AND g.expires_at > ? FOR UPDATE');
+    $st->execute([hash('sha256', $t), $now]);
+    $d = $st->fetch();
+    if (!$d) { $db->rollBack(); sz_fail(401, 'Sesja wygasła. Zaloguj się ponownie.'); }
+    $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
+    $cpid = (string)$d['cpid'];
+    if ((int)($cfg['people'][$cpid]['rank'] ?? 0) !== 1) { $db->rollBack(); sz_fail(401, 'Tego konta już nie ma.'); }
+    if ($action === 'cget') { $db->commit(); sz_out(200, sz_child_tasks($cfg, $cpid)); }
+    try { list($cfg, $msg) = sz_child_task_done($cfg, $cpid, (string)($req['task'] ?? '')); }
+    catch (InvalidArgumentException $e) { $db->rollBack(); sz_fail(400, $e->getMessage()); }
+    $rev = (int)$d['rev'] + 1; $cfg['rev'] = $rev;
+    $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
+    $db->commit();
+    sz_notify_requests($db, $d, $cfg);
     sz_out(200, ['ok' => true, 'msg' => $msg]);
 }
 

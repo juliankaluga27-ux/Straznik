@@ -77,9 +77,18 @@
   .blockall { border:2px solid var(--bad); }
   .pkg { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line, rgba(127,127,127,.2)); }
   .pkg small { color:var(--muted); display:block; overflow-wrap:anywhere; }
-  .cmd-new { color:var(--muted); } .cmd-running { color:#1971c2; font-weight:700; } .cmd-done { color:#2b8a3e; } .cmd-error, .cmd-expired { color:var(--bad); }
+  .cmd-new { color:var(--muted); } .cmd-running, .cmd-wait { color:#1971c2; font-weight:700; } .cmd-done { color:#2b8a3e; } .cmd-error, .cmd-expired, .cmd-rej { color:var(--bad); }
   pre.log { white-space:pre-wrap; font-size:12px; max-height:260px; overflow:auto; background:rgba(127,127,127,.12); padding:8px; border-radius:8px; }
   .cbtns { display:flex; flex-wrap:wrap; gap:8px; }
+  .sched { overflow-x:auto; margin:8px 0; }
+  .sched table { border-collapse:collapse; font-size:10px; }
+  .sched th { font-weight:400; color:var(--muted); padding:1px 2px; }
+  .sched td.dn { color:var(--muted); padding-right:4px; white-space:nowrap; font-size:12px; }
+  .sched .cell { width:13px; height:22px; border:1px solid rgba(127,127,127,.25); cursor:pointer; }
+  .sched .cell.on { background:#2b8a3e; } .sched .cell.off { background:rgba(127,127,127,.2); }
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px; margin-top:8px; }
+  .gallery figure { margin:0; } .gallery img { width:100%; border-radius:8px; display:block; }
+  .gallery figcaption { font-size:11px; color:var(--muted); margin-top:2px; }
   .week { display:flex; gap:6px; align-items:flex-end; height:130px; margin:6px 0 12px; }
   .wcol { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; font-size:12px; color:var(--muted); min-width:0; }
   .wcol i { display:block; width:100%; max-width:34px; background:var(--acc); border-radius:4px 4px 0 0; margin:2px 0; }
@@ -162,6 +171,7 @@
     if (v && typeof v === 'object') Object.keys(v).forEach(function (k) { v[k] = norm(v[k]); });
     return v;
   }
+  function arr(x) { return !x ? [] : (Array.isArray(x) ? x.slice() : Object.keys(x).map(function (k) { return x[k]; })); }
   function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('show'); }, 2200); }
   function call(body) {
     if (NATIVE) {
@@ -522,7 +532,7 @@
     S.screen = 'auth'; headerFor(null);
     if (mode === 'guardian') { showGuardianLogin(canRegister); return; }
     var reg = mode === 'register';
-    main.innerHTML = '<div class="tabs2"><button class="primary">Admin</button><button id="toG">Opiekun</button></div>' +
+    main.innerHTML = '<div class="tabs2"><button class="primary">Admin</button><button id="toG">Opiekun</button><button id="toC">Dziecko</button></div>' +
       '<div class="card"><h2>' + (reg ? 'Załóż konto' : 'Zaloguj się') + '</h2>' +
       '<label class="row"><span>E-mail</span><input id="email" type="email" autocomplete="username"></label>' +
       '<label class="row"><span>Hasło' + (reg ? ' (min. 8 znaków)' : '') + '</span><input id="pass" type="password" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></label>' +
@@ -544,10 +554,11 @@
     $('pass').addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.keyCode === 13) && !reg) go(); });
     if ($('switchBtn')) $('switchBtn').onclick = function () { showAuth(reg ? 'login' : 'register', canRegister); };
     $('toG').onclick = function () { showAuth('guardian', canRegister); };
+    $('toC').onclick = function () { showChildLogin(canRegister); };
   }
 
   function showGuardianLogin(canRegister) {
-    main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button class="primary">Opiekun</button></div>' +
+    main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button class="primary">Opiekun</button><button id="toC">Dziecko</button></div>' +
       '<div class="card"><h2>Logowanie opiekuna</h2><p class="muted">Kod urządzenia dostaniesz od admina (na iPadzie: Strażnik → Ten iPad). Do tego Twój własny kod opiekuna.</p>' +
       '<label class="row"><span>Kod urządzenia</span><input id="gcode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
       '<label class="row"><span>Twój kod opiekuna</span><input id="gpin" type="password" inputmode="numeric" maxlength="8"></label>' +
@@ -561,6 +572,50 @@
     }
     $('gBtn').onclick = go;
     $('gpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
+    $('toC').onclick = function () { showChildLogin(canRegister); };
+  }
+
+  function showChildLogin(canRegister) {
+    S.screen = 'auth'; headerFor(null);
+    main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button id="toG2">Opiekun</button><button class="primary">Dziecko</button></div>' +
+      '<div class="card"><h2>Twoje zadania</h2><p class="muted">Wpisz kod urządzenia i swój kod, żeby zobaczyć zadania i zgłosić wykonane.</p>' +
+      '<label class="row"><span>Kod urządzenia</span><input id="ccode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
+      '<label class="row"><span>Twój kod</span><input id="cpin" type="password" inputmode="numeric" maxlength="8"></label>' +
+      '<p class="err" id="cErr"></p><button class="primary" id="cBtn">Zaloguj</button></div>';
+    $('toA').onclick = function () { showAuth('login', canRegister); };
+    $('toG2').onclick = function () { showAuth('guardian', canRegister); };
+    function go() {
+      call({ action: 'clogin', device: $('ccode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin: $('cpin').value }).then(function (r) {
+        if (!r.ok) { $('cErr').textContent = r.error; return; }
+        childRefresh();
+      });
+    }
+    $('cBtn').onclick = go;
+    $('cpin').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) go(); });
+  }
+
+  function childRefresh() { return call({ action: 'cget' }).then(function (c) { if (c.ok) showChild(c); else if (NATIVE) nativeLock(c.error); else showChildLogin(); }); }
+  function showChild(c) {
+    S.screen = 'child'; headerFor(null);
+    $('refreshBtn').classList.remove('hidden');
+    $('status').textContent = (c.name || 'Dziecko');
+    var ST = { '': ['new', 'Zgłoś wykonane'], 'new': ['wait', 'Czeka na zatwierdzenie'], 'approved': ['done', '✅ Zaliczone'], 'rejected': ['rej', 'Odrzucone'] };
+    var h = '<div class="card"><h2>📋 Moje zadania</h2>';
+    if (!c.tasks.length) h += '<p class="muted">Nie masz teraz żadnych zadań. 🎉</p>';
+    h += c.tasks.map(function (t) {
+      var st = ST[t.status] || ST[''];
+      return '<div class="pkg"><span><b>' + esc(t.title) + '</b><small>+' + fmt(t.minutes) + '</small></span>' +
+        (t.status === '' ? '<button class="primary" data-done="' + esc(t.id) + '">' + st[1] + '</button>' : '<span class="cmd-' + st[0] + '">' + st[1] + '</span>') + '</div>';
+    }).join('');
+    h += '</div><p><button id="cLogout">Wyloguj</button></p>';
+    main.innerHTML = h;
+    Array.prototype.forEach.call(main.querySelectorAll('[data-done]'), function (b) {
+      b.onclick = function () {
+        b.disabled = true;
+        call({ action: 'ctaskdone', task: b.getAttribute('data-done') }).then(function (r) { toast(r.ok ? r.msg : r.error); childRefresh(); });
+      };
+    });
+    $('cLogout').onclick = function () { call({ action: 'clogout' }).then(function () { showChildLogin(); }); };
   }
 
   function showAccount() {
@@ -854,7 +909,7 @@
   $('accountBtn').onclick = showAccount;
   $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
-  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['cydia', 'Cydia']];
+  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['cydia', 'Cydia'], ['watch', 'Nadzór']];
   if (NATIVE) TABS.push(['ipad', 'Ten iPad']);
   function render() {
     main.innerHTML = '<nav id="tabs"></nav><div id="view"></div>';
@@ -866,7 +921,7 @@
       b.onclick = function () { S.tab = b.getAttribute('data-tab'); render(); };
     });
     $('backBtn').onclick = NATIVE ? function () { if (confirmLeave()) call({ action: 'lock' }).then(function () { S.dirty = false; nativeLock(); }); } : showDevices;
-    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia })[S.tab]($('view'));
+    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia, watch: viewWatch })[S.tab]($('view'));
   }
 
   function bind(root) {
@@ -1098,6 +1153,8 @@
           '<label class="row"><span>Wymagany kod</span><select data-kind="int" data-def="-1" data-path="' + base + '|level">' + levelOptions(true) + '</select></label>' +
           '<label class="row"><span>Blokada usuwania</span><input type="checkbox" data-kind="bool" data-path="' + base + '|noDelete"></label>' +
           '<label class="row"><span>Liczy się do limitu poziomu</span><input type="checkbox" data-kind="bool" data-def="1" data-path="' + base + '|countLevel"></label>' +
+          '<label class="row"><span>Grupa (wspólny limit)</span><select data-appcat="' + esc(a.bid) + '"><option value="">brak</option>' +
+            Object.keys(S.cfg.categories || {}).map(function (cid) { return '<option value="' + esc(cid) + '"' + (catOfApp(a.bid) === cid ? ' selected' : '') + '>' + esc((S.cfg.categories[cid] || {}).name || cid) + '</option>'; }).join('') + '</select></label>' +
           '<h3>Limit dzienny</h3>' + limitsHtml(base) +
           '<h3>Dozwolone godziny</h3>' + hoursHtml(base) +
           '<h3>Dodawanie czasu</h3><label class="row"><span>Kto może dodać czas</span><select data-kind="int" data-def="1" data-path="' + base + '|extendLevel">' +
@@ -1108,7 +1165,11 @@
       }
       h += '</div>';
     });
-    v.innerHTML = h + '</div>';
+    v.innerHTML = h + '</div>' + categoriesCard();
+    Array.prototype.forEach.call(v.querySelectorAll('[data-appcat]'), function (sel) {
+      sel.onchange = function () { setAppCategory(sel.getAttribute('data-appcat'), sel.value); markDirty(); };
+    });
+    bindCategories(v);
     $('filter').oninput = function () { S.filter = this.value; var pos = this.selectionStart; viewApps(v); $('filter').focus(); $('filter').setSelectionRange(pos, pos); };
     Array.prototype.forEach.call(v.querySelectorAll('.app > button'), function (b) {
       b.onclick = function () { var bid = b.getAttribute('data-bid'); S.open = S.open === bid ? null : bid; viewApps(v); };
@@ -1125,6 +1186,102 @@
 
   // ---------- Osoby ----------
   function newPid(rank) { var p = S.cfg.people || {}, n = 1, pre = rank === 2 ? 'g' : 'c'; while (p[pre + n]) n++; return pre + n; }
+  // ---------- Zadania domowe ----------
+  function tasksCard() {
+    var t = S.cfg.tasks || {}, ids = Object.keys(t);
+    var kids = people(S.cfg, 1);
+    var h = '<div class="card"><h2>📋 Zadania za minuty</h2><p class="muted">Dziecko odhacza zadanie na iPadzie (🙋 na ekranie blokady → Zadania), a Ty zatwierdzasz w zakładce Prośby. Po zatwierdzeniu dostaje minuty.</p>';
+    if (!kids.length) return h + '<p class="muted">Najpierw dodaj dziecko.</p></div>';
+    h += ids.map(function (id) {
+      var x = t[id], kid = (S.cfg.people[x.pid] || {}).name || '—';
+      return '<div class="pkg"><span><b>' + esc(x.title) + '</b><small>' + esc(kid) + ' · +' + fmt(int(x.minutes, 0)) + (x.active === false ? ' · wyłączone' : '') + '</small></span><button class="danger" data-taskrm="' + esc(id) + '">Usuń</button></div>';
+    }).join('');
+    h += '<div class="row" style="gap:6px;flex-wrap:wrap"><input type="text" id="taskTitle" placeholder="np. Odrobione lekcje" style="flex:1;min-width:140px">' +
+      '<select id="taskKid">' + kids.map(function (k) { return '<option value="' + esc(k.id) + '">' + esc(k.p.name) + '</option>'; }).join('') + '</select>' +
+      '<input type="number" id="taskMin" min="1" max="120" value="15" class="short" title="minuty"><button id="taskAdd">Dodaj</button></div></div>';
+    return h;
+  }
+  function bindTasks(v) {
+    if ($('taskAdd')) $('taskAdd').onclick = function () {
+      var title = $('taskTitle').value.trim(), m = int($('taskMin').value, 0), pid = $('taskKid').value;
+      if (!title || m < 1) return toast('Wpisz nazwę i minuty.');
+      var id = 't' + Date.now().toString(36);
+      quick(function (cfg) { obj(cfg, 'tasks')[id] = { title: title.slice(0, 60), minutes: m, pid: pid, active: true }; }, 'Zadanie dodane');
+    };
+    Array.prototype.forEach.call(v.querySelectorAll('[data-taskrm]'), function (b) {
+      b.onclick = function () { quick(function (cfg) { if (cfg.tasks) delete cfg.tasks[b.getAttribute('data-taskrm')]; }, 'Zadanie usunięte'); };
+    });
+  }
+
+  // ---------- Kategorie (wspólny limit) ----------
+  function catOfApp(bid) { var c = S.cfg.categories || {}; for (var id in c) if (arr(c[id].apps).indexOf(bid) >= 0) return id; return ''; }
+  function setAppCategory(bid, cid) {
+    var cats = obj(S.cfg, 'categories');
+    for (var id in cats) { var a = arr(cats[id].apps).filter(function (x) { return x !== bid; }); cats[id].apps = a; }
+    if (cid && cats[cid]) { cats[cid].apps = arr(cats[cid].apps).concat([bid]); }
+  }
+  function categoriesCard() {
+    var c = S.cfg.categories || {}, ids = Object.keys(c);
+    var h = '<div class="card"><h2>🗂 Grupy aplikacji (wspólny limit)</h2><p class="muted">Kilka aplikacji dzieli jedną pulę czasu dziennie, np. wszystkie gry razem 60 min. Aplikacje przypiszesz wyżej, przy każdej aplikacji.</p>';
+    h += ids.map(function (id) {
+      var cat = c[id], n = arr(cat.apps).length;
+      return '<div class="pkg"><span><b>' + esc(cat.name || id) + '</b><small>' + n + ' aplikacji · limit ' + (int(cat.limit, 0) ? fmt(int(cat.limit, 0)) + '/dzień' : 'brak') + '</small></span>' +
+        '<span style="display:flex;gap:6px"><input type="number" min="0" class="short" value="' + (int(cat.limit, 0) || '') + '" placeholder="min" data-catlim="' + esc(id) + '"><button class="danger" data-catrm="' + esc(id) + '">Usuń</button></span></div>';
+    }).join('');
+    h += '<div class="row" style="gap:6px"><input type="text" id="catName" placeholder="np. Gry" style="flex:1"><input type="number" id="catLim" min="0" class="short" placeholder="min"><button id="catAdd">Dodaj grupę</button></div></div>';
+    return h;
+  }
+  function bindCategories(v) {
+    if ($('catAdd')) $('catAdd').onclick = function () {
+      var n = $('catName').value.trim(), m = int($('catLim').value, 0);
+      if (!n) return toast('Podaj nazwę grupy.');
+      var id = 'g' + Date.now().toString(36);
+      obj(S.cfg, 'categories')[id] = { name: n.slice(0, 30), limit: m, apps: [] };
+      markDirty(); viewApps(v);
+    };
+    Array.prototype.forEach.call(v.querySelectorAll('[data-catlim]'), function (inp) {
+      inp.onchange = function () { obj(S.cfg, 'categories')[inp.getAttribute('data-catlim')].limit = int(inp.value, 0); markDirty(); };
+    });
+    Array.prototype.forEach.call(v.querySelectorAll('[data-catrm]'), function (b) {
+      b.onclick = function () { delete obj(S.cfg, 'categories')[b.getAttribute('data-catrm')]; markDirty(); viewApps(v); };
+    });
+  }
+
+  // ---------- Kalendarz tygodniowy ----------
+  function scheduleGrid() {
+    if (!(S.cfg.scheduleOn)) return '';
+    var sch = S.cfg.schedule || {};
+    var h = '<div class="sched"><table><tr><th></th>';
+    for (var hh = 0; hh < 24; hh++) h += '<th>' + hh + '</th>';
+    h += '</tr>';
+    DAYS.forEach(function (d, i) {
+      var key = String(i + 1), row = (sch[key] || '').length === 24 ? sch[key] : '';
+      h += '<tr><td class="dn">' + d.slice(0, 2) + '</td>';
+      for (var hx = 0; hx < 24; hx++) {
+        var on = row ? row.charAt(hx) === '1' : true;
+        h += '<td class="cell ' + (on ? 'on' : 'off') + '" data-day="' + key + '" data-h="' + hx + '"></td>';
+      }
+      h += '</tr>';
+    });
+    return h + '</table><p class="muted">Zielone = iPad działa, szare = zablokowany (tylko kod opiekuna/admina, telefon i Ustawienia). Stuknij komórkę; przeciągnij po wierszu. Puste = cała doba dozwolona.</p></div>';
+  }
+  function schedSet(day, hour, on) {
+    var sch = obj(S.cfg, 'schedule');
+    var row = (sch[day] || '').length === 24 ? sch[day] : Array(25).join('1');
+    row = row.substr(0, hour) + (on ? '1' : '0') + row.substr(hour + 1);
+    sch[day] = row;
+  }
+  function bindSchedule(v) {
+    var cells = v.querySelectorAll('.cell'), drag = false, mode = true;
+    function paint(c) { var on = !(c.className.indexOf('on') >= 0); if (arguments.length > 1) on = mode; schedSet(c.getAttribute('data-day'), int(c.getAttribute('data-h'), 0), on); c.className = 'cell ' + (on ? 'on' : 'off'); markDirty(); }
+    Array.prototype.forEach.call(cells, function (c) {
+      c.onmousedown = function () { drag = true; mode = !(c.className.indexOf('on') >= 0); paint(c, mode); };
+      c.onmouseenter = function () { if (drag) paint(c, mode); };
+      c.ontouchstart = function (e) { mode = !(c.className.indexOf('on') >= 0); paint(c, mode); };
+    });
+    document.onmouseup = function () { drag = false; };
+  }
+
   function viewPeople(v) {
     var h = birthdayBanner(S.cfg);
     [[1, 'Dzieci', 'Dziecko'], [2, 'Opiekunowie', 'Opiekun']].forEach(function (grp) {
@@ -1155,8 +1312,10 @@
       h += '<button data-addp="' + rank + '">+ ' + grp[2] + '</button></div>';
     });
     h += '<p class="muted">Każda osoba ma własny kod i osobno liczony czas. Zapisz zmiany paskiem na dole.</p>';
+    h += tasksCard();
     v.innerHTML = h;
     bind(v);
+    bindTasks(v);
     Array.prototype.forEach.call(v.querySelectorAll('[data-ppin]'), function (el) {
       el.onchange = function () {
         if (!/^[0-9]{4,8}$/.test(el.value)) { toast('Kod musi mieć od 4 do 8 cyfr.'); el.value = ''; return; }
@@ -1267,6 +1426,8 @@
       '<label class="row"><span>iPad pobiera zmiany z panelu co</span><select data-kind="int" data-def="10" data-path="syncMinutes">' +
         [1, 2, 5, 10, 15, 30, 60].map(function (m) { return '<option value="' + m + '">' + fmt(m) + '</option>'; }).join('') + '</select></label>' +
       '<label class="row"><span>Prezent urodzinowy dla dziecka (min)</span><input class="short" type="number" min="0" data-kind="int" data-def="30" data-path="birthdayMinutes"></label>' +
+      '<label class="row"><span>📅 Kalendarz tygodniowy – blokuj iPad poza dozwolonymi godzinami</span><input type="checkbox" data-kind="bool" data-def="0" data-path="scheduleOn"></label>' +
+      '<div id="schedWrap">' + scheduleGrid() + '</div>' +
       '<label class="row"><span>⏳ Ostrzeżenie 5 i 1 min przed końcem czasu (napis i głos)</span><input type="checkbox" data-kind="bool" data-def="1" data-path="warn"></label>' +
       '<label class="row"><span>🏦 Bank czasu: niewykorzystane minuty dziecka na jutro – najwyżej (min, 0 = wyłączony)</span><input class="short" type="number" min="0" data-kind="int" data-def="0" data-path="bankMax"></label>' +
       '<label class="row"><span>🔥 Seria: nagroda co tyle dobrych dni (0 = wyłączona)</span><input class="short" type="number" min="0" data-kind="int" data-def="5" data-path="streakDays"></label>' +
@@ -1321,6 +1482,7 @@
     });
     function viewGeneralRadios() { Array.prototype.forEach.call(v.querySelectorAll('#webRadios label'), function (l) { l.className = l.querySelector('input').checked ? 'on' : ''; }); }
     $('webList').onchange = function () { obj(S.cfg, 'web').list = this.value.trim(); markDirty(); };
+    bindSchedule(v);
     function bindCodes() {
       Array.prototype.forEach.call(v.querySelectorAll('[data-wcrm]'), function (b) {
         b.onclick = function () { delete obj(obj(S.cfg, 'web'), 'codes')[b.getAttribute('data-wcrm')]; $('webCodes').innerHTML = webCodesHtml(); bindCodes(); markDirty(); };
@@ -1392,7 +1554,7 @@
 
   // ---------- Cydia: zdalne instalowanie i aktualizacje ----------
   var PROTECTED = ['pl.juliankaluga.straznik', 'cydia', 'cydia-lproj', 'mobilesubstrate', 'com.saurik.substrate.safemode', 'apt7', 'apt7-lib', 'apt7-key', 'dpkg', 'firmware', 'base', 'bash', 'coreutils', 'coreutils-bin', 'uikittools', 'preferenceloader', 'darwintools', 'system-cmds', 'shell-cmds', 'openssl', 'gnupg'];
-  var CMD_NAMES = { update: 'Odśwież źródła', upgrade: 'Aktualizuj wszystko', upgrade_self: 'Aktualizuj Strażnika', install: 'Zainstaluj', remove: 'Usuń', search: 'Szukaj', respring: 'Restart SpringBoardu', reboot: 'Restart iPada', uicache: 'Odśwież ikony', auto: 'Autoaktualizacja Strażnika' };
+  var CMD_NAMES = { update: 'Odśwież źródła', upgrade: 'Aktualizuj wszystko', upgrade_self: 'Aktualizuj Strażnika', install: 'Zainstaluj', remove: 'Usuń', search: 'Szukaj', respring: 'Restart SpringBoardu', reboot: 'Restart iPada', uicache: 'Odśwież ikony', auto: 'Autoaktualizacja Strażnika', sound: 'Dźwięk „Znajdź iPad”', message: 'Komunikat na ekranie' };
   function sendCommand(action, extra, msg) {
     var cid = 'c' + Date.now().toString(36);
     var c = { action: action, at: Math.floor(Date.now() / 1000), by: 'admin' };
@@ -1408,6 +1570,52 @@
     return t;
   }
   function when(sec) { return sec ? new Date(sec * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
+  // ---------- Nadzór (podgląd, lokalizacja, zdjęcia, alarmy) ----------
+  function mapsLink(loc) { return 'https://maps.google.com/?q=' + loc.lat + ',' + loc.lng; }
+  function viewWatch(v) {
+    var toArr = function (x) { return !x ? [] : (Array.isArray(x) ? x : Object.keys(x).map(function (k) { return x[k]; })); };
+    var live = S.data.live || {}, loc = S.data.location || {}, photos = toArr(S.data.photos), alerts = toArr(S.data.alerts);
+    var h = '<div class="card"><h2>👀 Podgląd na żywo</h2>';
+    if (live.at) {
+      h += '<p style="font-size:18px"><b>' + esc(live.app || '—') + '</b>' + (live.who ? ' · ' + esc(live.who) : '') + '</p>' +
+        '<p class="muted">' + (live.battery != null ? '🔋 ' + int(live.battery, 0) + '% · ' : '') + 'stan z ' + when(live.at) + '</p>';
+    } else h += '<p class="muted">iPad nie przysłał jeszcze podglądu (Strażnik 1.11+). Dane odświeżają się przy synchronizacji, co ' + int(S.cfg.syncMinutes, 10) + ' min.</p>';
+    h += '<div class="cbtns"><button data-cmd="sound">🔔 Znajdź iPad (dźwięk)</button><button id="msgBtn">💬 Wyślij komunikat</button></div></div>';
+
+    h += '<div class="card"><h2>📍 Lokalizacja</h2>' +
+      '<label class="row"><span>Zapisuj położenie iPada</span><input type="checkbox" data-kind="bool" data-def="0" data-path="locate"></label>';
+    if (loc.at) h += '<p><a href="' + mapsLink(loc) + '" target="_blank" rel="noopener">Pokaż na mapie</a> · dokładność ok. ' + int(loc.acc, 0) + ' m<br><span class="muted">z ' + when(loc.at) + '</span></p>';
+    else h += '<p class="muted">Brak pozycji. Włącz powyżej i poczekaj na synchronizację. Na iPadzie trzeba raz zezwolić Strażnikowi na lokalizację.</p>';
+    h += '</div>';
+
+    h += '<div class="card"><h2>🚨 Alarm o próbie obejścia</h2>' +
+      '<label class="row"><span>Wykrywaj zmianę zegara i serie błędnych kodów (mail)</span><input type="checkbox" data-kind="bool" data-def="0" data-path="tamper"></label>';
+    if (alerts.length) h += alerts.slice().reverse().slice(0, 15).map(function (a) {
+      return '<div class="req"><b>' + (a.kind === 'clock' ? '🕒 Zmiana zegara' : '🔑 Błędne kody') + '</b> <span class="muted">' + when(a.at) + '</span><div>' + esc(a.detail || '') + '</div></div>';
+    }).join('');
+    else h += '<p class="muted">Brak alarmów.</p>';
+    h += '</div>';
+
+    h += '<div class="card"><h2>📷 Zdjęcia po błędnych kodach</h2>' +
+      '<label class="row"><span>Rób zdjęcie przednią kamerą po błędnych kodach</span><input type="checkbox" data-kind="bool" data-def="0" data-path="failPhoto"></label>' +
+      '<label class="row"><span>Po ilu błędnych kodach</span><input class="short" type="number" min="1" max="5" data-kind="int" data-def="3" data-path="failPhotoAfter"></label>';
+    if (photos.length) h += '<div class="gallery">' + photos.map(function (ph) {
+      return '<figure><img src="data:image/jpeg;base64,' + ph.image + '" alt="zdjęcie"><figcaption>' + when(ph.at) + '<br>' + esc(ph.reason || '') + '</figcaption></figure>';
+    }).join('') + '</div>';
+    else h += '<p class="muted">Brak zdjęć. Zdjęcia są widoczne tylko dla Ciebie, w tym panelu.</p>';
+    h += '</div>';
+
+    v.innerHTML = h;
+    bind(v);
+    Array.prototype.forEach.call(v.querySelectorAll('[data-cmd]'), function (b) {
+      b.onclick = function () { sendCommand(b.getAttribute('data-cmd')); };
+    });
+    $('msgBtn').onclick = function () {
+      var t = prompt('Komunikat, który wyskoczy dziecku na iPadzie:');
+      if (t && t.trim()) sendCommand('message', { text: t.trim().slice(0, 200) }, 'Komunikat wysłany – pojawi się po synchronizacji iPada');
+    };
+  }
+
   function viewCydia(v) {
     var asList = function (x) { return !x ? [] : (x.length != null && x.filter ? x : Object.keys(x).map(function (k) { return x[k]; })); };
     var c = S.data.cydia || {}, res = c.results || {}, pk = asList(S.data.packages), up = asList(c.upgradable);

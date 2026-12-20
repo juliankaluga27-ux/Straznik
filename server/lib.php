@@ -109,6 +109,10 @@ function sz_schema(PDO $db) {
     // 1.8: lista pakietów i stan zdalnej Cydii.
     $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'packages'")->fetch();
     if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN packages MEDIUMTEXT NULL, ADD COLUMN cydia MEDIUMTEXT NULL");
+    // 1.11: podgląd na żywo, lokalizacja, alarmy, zdjęcia.
+    $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'live'")->fetch();
+    if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN live TEXT NULL, ADD COLUMN location TEXT NULL, ADD COLUMN alerts MEDIUMTEXT NULL, ADD COLUMN alerts_notified TEXT NULL");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_photos (id INTEGER PRIMARY KEY AUTO_INCREMENT, device_id INTEGER NOT NULL, reason VARCHAR(80), image MEDIUMTEXT, at INTEGER, created INTEGER) CHARACTER SET utf8mb4");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_attempts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         kind VARCHAR(20) NOT NULL,
@@ -615,7 +619,7 @@ function sz_weekly_reports(PDO $db, int $now = 0) {
 
 // Polecenia z panelu (config.commands): tylko znane akcje, poprawne nazwy pakietów, najwyżej 30 ostatnich.
 function sz_clean_commands(array $cfg): array {
-    $ok = ['update', 'upgrade', 'upgrade_self', 'install', 'remove', 'search', 'respring', 'reboot', 'uicache'];
+    $ok = ['update', 'upgrade', 'upgrade_self', 'install', 'remove', 'search', 'respring', 'reboot', 'uicache', 'sound', 'message'];
     $out = [];
     foreach ((array)($cfg['commands'] ?? []) as $cid => $c) {
         $cid = (string)$cid;
@@ -631,11 +635,81 @@ function sz_clean_commands(array $cfg): array {
             if (!preg_match('/^[A-Za-z0-9.+ -]{2,40}$/', $term)) continue;
             $e['term'] = $term;
         }
+        if ($c['action'] === 'message') {
+            $text = trim((string)($c['text'] ?? ''));
+            if ($text === '') continue;
+            $e['text'] = sz_cut($text, 200);
+        }
         $out[$cid] = $e;
     }
     uasort($out, function ($a, $b) { return $a['at'] <=> $b['at']; });
     $out = array_slice($out, -30, null, true);
     $cfg['commands'] = $out ?: new stdClass();
     return $cfg;
+}
+
+// ---------- Zdjęcia i alarmy (1.11) ----------
+
+function sz_recent_photos(PDO $db, int $deviceId): array {
+    $st = $db->prepare('SELECT id, reason, image, at FROM sz_photos WHERE device_id = ? ORDER BY id DESC LIMIT 20');
+    $st->execute([$deviceId]);
+    return $st->fetchAll();
+}
+
+// Mail do rodzica o nowych alarmach (zmiana zegara, serie błędnych kodów). Każdy alarm raz.
+function sz_notify_alerts(PDO $db, array $dev) {
+    $alerts = sz_json_decode($dev['alerts'] ?? '') ?: [];
+    if (!$alerts || empty($dev['user_id'])) return;
+    $sent = sz_json_decode($dev['alerts_notified'] ?? '') ?: [];
+    $st = $db->prepare('SELECT email FROM sz_users WHERE id = ?');
+    $st->execute([$dev['user_id']]);
+    $email = (string)$st->fetchColumn();
+    if (!$email) return;
+    $labels = ['clock' => 'Zmiana zegara', 'codes' => 'Błędne kody'];
+    $fresh = [];
+    foreach ($alerts as $a) {
+        $key = ($a['at'] ?? '') . '|' . ($a['kind'] ?? '');
+        if (in_array($key, $sent, true)) continue;
+        $sent[] = $key;
+        $fresh[] = ($labels[$a['kind'] ?? ''] ?? 'Alarm') . ': ' . ($a['detail'] ?? '') . ' (' . date('j.m H:i', (int)($a['at'] ?? time())) . ')';
+    }
+    if (!$fresh) return;
+    $body = "Strażnik wykrył próbę obejścia na iPadzie \"" . ($dev['name'] ?: $dev['code']) . "\":\n\n- " . implode("\n- ", $fresh) . "\n\n— Strażnik";
+    sz_mail($email, 'Strażnik: alarm bezpieczeństwa', $body);
+    $db->prepare('UPDATE sz_devices SET alerts_notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -200)), $dev['id']]);
+}
+
+// ---------- Zadania domowe (dziecko) ----------
+
+// Lista zadań dziecka z dzisiejszym statusem (z próśb: nowa/zatwierdzona/odrzucona).
+function sz_child_tasks(array $cfg, string $cpid): array {
+    $tasks = [];
+    $today0 = strtotime('today');
+    foreach ((array)($cfg['tasks'] ?? []) as $tid => $t) {
+        if (!is_array($t) || ($t['pid'] ?? '') !== $cpid || ($t['active'] ?? true) === false) continue;
+        $status = '';
+        foreach ((array)($cfg['requests'] ?? []) as $r) {
+            if (($r['task'] ?? '') === $tid && (int)($r['at'] ?? 0) >= $today0) { $status = $r['status'] ?? 'new'; break; }
+        }
+        $tasks[] = ['id' => (string)$tid, 'title' => (string)($t['title'] ?? ''), 'minutes' => (int)($t['minutes'] ?? 0), 'status' => $status];
+    }
+    return ['ok' => true, 'name' => (string)($cfg['people'][$cpid]['name'] ?? ''), 'tasks' => $tasks];
+}
+
+// Dziecko zgłasza wykonane zadanie → prośba do admina (raz dziennie na zadanie).
+function sz_child_task_done(array $cfg, string $cpid, string $tid): array {
+    $t = $cfg['tasks'][$tid] ?? null;
+    if (!is_array($t) || ($t['pid'] ?? '') !== $cpid || ($t['active'] ?? true) === false) throw new InvalidArgumentException('Nie ma takiego zadania.');
+    $today0 = strtotime('today');
+    foreach ((array)($cfg['requests'] ?? []) as $r) {
+        if (($r['task'] ?? '') === $tid && (int)($r['at'] ?? 0) >= $today0) throw new InvalidArgumentException('To zadanie jest już zgłoszone na dziś.');
+    }
+    $id = 'k' . substr(bin2hex(random_bytes(4)), 0, 8);
+    $cfg['requests'][$id] = [
+        'by' => $cpid, 'byName' => (string)($cfg['people'][$cpid]['name'] ?? 'Dziecko'), 'child' => true,
+        'at' => time(), 'kind' => 'time', 'minutes' => (int)($t['minutes'] ?? 0), 'pid' => $cpid,
+        'note' => 'Zadanie: ' . (string)($t['title'] ?? ''), 'task' => (string)$tid, 'status' => 'new', 'to' => 'admin',
+    ];
+    return [$cfg, 'Zgłoszono: ' . (string)($t['title'] ?? '')];
 }
 

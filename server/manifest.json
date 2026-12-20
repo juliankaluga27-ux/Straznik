@@ -1,17 +1,20 @@
 {
-  "version": "1.9.0",
+  "version": "1.11.0",
   "date": "2026-12-20",
   "minPhp": "7.0",
   "changes": [
-    "Strony w Safari wymagające kodu (dziecko, opiekun albo admin)"
+    "Przytrzymanie ikony w trybie admina zmienia wymagany poziom",
+    "Nadzór: podgląd na żywo, lokalizacja, dźwięk, komunikat, alarmy, zdjęcia po błędnych kodach",
+    "Kalendarz tygodniowy i grupy aplikacji ze wspólnym limitem",
+    "Zadania za minuty (logowanie dziecka w panelu)"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
     "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
-    "api.php": "30a7acf0aabbe7620850ac1809e7291c58b1f08df825fbaef68bbac6d59d75e3",
+    "api.php": "0dddeadc7a5d63c7755f111c6222441415925d2f1dd281f1b15d8c332dd88a08",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "4445c191c516432e8c8222e7721edcd4d988e392fdcd0e40be0a30d62a81bce1",
-    "lib.php": "57265a69b176c27f6ead7e3598994dd3c4b88e8ca43acb1004a6c4450c7bc913"
+    "index.html": "794ef1a9594d15ff0983a665bc8b51f0bc5084922c65c5a9a8e05317b720773f",
+    "lib.php": "b8cf734b9a9b5f4f2cc0ddf5f6dc81a492f965575648b8b5e29ca3ee95290cfe"
   }
 }

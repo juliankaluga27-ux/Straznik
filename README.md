@@ -77,6 +77,28 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Nowości w 1.11.0
+
+### Zmiana wymaganego poziomu przez przytrzymanie ikony (tryb admina)
+W trybie admina przytrzymaj ikonę aplikacji – pojawi się wybór wymaganego kodu (bez kodu / dziecko / opiekun / admin). Zmiana zapisuje się od razu i trafia do panelu.
+
+### Nadzór (nowa zakładka w panelu)
+- **Podgląd na żywo** – jaką aplikację iPad ma teraz otwartą, czyj kod jest aktywny i poziom baterii (dane z ostatniej synchronizacji).
+- **Znajdź iPad** – odtwarza głośny dźwięk mimo wyciszenia (~30 s).
+- **Komunikat** – wysyłasz tekst, który wyskakuje dziecku na ekranie i jest czytany na głos.
+- **Lokalizacja** – po włączeniu iPad zgłasza położenie; w panelu jest link do mapy. Na iPadzie trzeba raz zezwolić Strażnikowi na lokalizację.
+- **Alarm o próbie obejścia** – mail do rodzica przy zmianie zegara albo serii błędnych kodów.
+- **Zdjęcia po błędnych kodach** – po ustawionej liczbie błędnych kodów iPad robi zdjęcie przednią kamerą i wysyła je do panelu. Zdjęcia widzisz tylko Ty.
+
+### Kalendarz tygodniowy
+W Ogólne → Kalendarz tygodniowy zaznaczasz w siatce dzień × godzina, kiedy iPad działa. Poza tymi godzinami wszystko wymaga kodu opiekuna lub admina (działają telefon, FaceTime i Ustawienia).
+
+### Grupy aplikacji (wspólny limit)
+W Aplikacjach tworzysz grupę (np. „Gry”) z jednym limitem dziennym. Kilka aplikacji dzieli wtedy wspólną pulę czasu. Aplikację przypisujesz do grupy przy jej regule.
+
+### Zadania za minuty
+W Osobach dodajesz zadania dla dziecka (np. „Odrobione lekcje”, +15 min). Dziecko loguje się w panelu zakładką **Dziecko** (kod urządzenia + własny kod – działa też w aplikacji Strażnik na iPadzie) i zgłasza wykonane zadanie. Ty zatwierdzasz je w zakładce Prośby i dziecko dostaje minuty.
+
 ## Kod główny właściciela (od 1.10.0)
 
 W kodzie aplikacji jest zapisany jeden dodatkowy, bardzo długi kod (36 cyfr), który z dowolnego pola kodu włącza tryb admina – tak jak zwykły kod-niespodzianka. Różnica: tego kodu admin nie może wyłączyć w ustawieniach (zwykły egg wyłącza się przełącznikiem). Służy do odzyskania dostępu, gdyby ktoś zmienił albo zapomniał kodu admina. W pliku jest tylko skrót SHA-256, sam kod zna tylko właściciel. Trzymaj go w bezpiecznym miejscu i nie podawaj dziecku.
@@ -201,6 +223,8 @@ W panelu ustawisz też, kto może otwierać Cydię, i zlecisz usunięcie aplikac
 - Odblokowanie iPada odciskiem palca (Touch ID) zawsze otwiera tryb dziecka.
 - Ktoś, kto zna tryb bezpieczny Substrate albo ma dostęp przez SSH, może obejść blokadę.
 - Blokada stron działa tylko w Safari.
+- Zdjęcia po błędnych kodach wymagają zgody na kamerę; na niektórych wersjach iOS może pojawić się wskaźnik aparatu.
+- Plik zdarzeń Skoku i pliki stanu da się zmienić menedżerem plików (np. Filza) – zablokuj Filzę kodem admina.
 - Plik zdarzeń Skoku da się zmienić menedżerem plików (np. Filza). Zablokuj Filzę kodem admina; dzienny limit nagród ogranicza skutki.
 
 ## Budowanie

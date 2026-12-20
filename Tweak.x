@@ -1,5 +1,36 @@
+#import <math.h>
 #import <spawn.h>
 #import <sys/wait.h>
+
+// Selektory wywoływane dynamicznie na obiektach typu id (AVFoundation, CoreLocation, NSURLSession).
+@interface NSObject (SZDynamic)
+- (BOOL)setCategory:(NSString *)c error:(NSError **)e;
+- (BOOL)setActive:(BOOL)a error:(NSError **)e;
+- (id)initWithData:(NSData *)d error:(NSError **)e;
+- (void)setNumberOfLoops:(NSInteger)n;
+- (void)setVolume:(float)v;
+- (BOOL)play;
+- (void)stop;
+- (void)startUpdatingLocation;
+- (void)stopUpdatingLocation;
+- (void)setDesiredAccuracy:(double)a;
+- (void)requestAlwaysAuthorization;
++ (NSArray *)devicesWithMediaType:(NSString *)t;
++ (id)deviceInputWithDevice:(id)d error:(NSError **)e;
+- (BOOL)canAddInput:(id)i;
+- (void)addInput:(id)i;
+- (BOOL)canAddOutput:(id)o;
+- (void)addOutput:(id)o;
+- (void)startRunning;
+- (void)stopRunning;
+- (id)connectionWithMediaType:(NSString *)t;
+- (void)captureStillImageAsynchronouslyFromConnection:(id)c completionHandler:(void (^)(id buf, id err))h;
++ (NSData *)jpegStillImageNSDataRepresentation:(id)buf;
+- (id)dataTaskWithRequest:(NSURLRequest *)r;
+- (void)resume;
+@end
+
+static NSString *gServerBase; // adres panelu (do wysyłania zdjęć), ustawiany przy synchronizacji
 #import <objc/message.h>
 // Strażnik – kontrola rodzicielska dla iOS 9 (SpringBoard).
 // Blokada aplikacji kodem z 3 poziomami, limity czasu, godziny, przedłużanie czasu w granicach ustalonych przez admina.
@@ -48,6 +79,11 @@
 
 @interface SBIconView : UIView
 - (id)icon;
+@end
+
+@interface NSObject (SZIcon)
+- (NSString *)applicationBundleIdentifier;
+- (NSString *)displayName;
 @end
 
 @interface SBIconController : NSObject
@@ -106,6 +142,8 @@ typedef NS_ENUM(NSInteger, SZBlock) {
     SZBlockAppHours,
     SZBlockLevelHours,
     SZBlockDay,         // opiekun albo admin zablokował na dziś (dziecko albo cały iPad)
+    SZBlockSchedule,    // poza godzinami z kalendarza tygodniowego
+    SZBlockCategory,    // wyczerpany wspólny limit kategorii aplikacji
 };
 
 typedef NS_ENUM(NSInteger, SZState) {
@@ -412,11 +450,22 @@ static double SZPersonAllowed(NSString *who, NSInteger sess) {
             + SZInt(SZSub(@"bank")[who], 0) + SZInt(SZSub(@"streakBonus")[who], 0) + SZInt(SZSub(@"learned")[who], 0)) * 60.0;
 }
 
+static BOOL SZScheduleBlocksNow(void);
+static BOOL SZCategoryBlocked(NSString *bid);
+static void SZCapturePhoto(NSString *reason);
+static void SZAddAlert(NSString *kind, NSString *detail);
+static NSDictionary *SZCategoryFor(NSString *bid);
+
 // Limity liczą się osobno dla każdej osoby (who). Admin (ranga 3) nie ma limitów.
 static SZBlock SZCheckBlock(NSString *bid, NSInteger sess, NSString *who) {
     if (sess >= 3) return SZBlockNone;
     if (SZRequiredLevel(bid) == 0) return SZBlockNone; // aplikacje bez kodu nie mają limitów czasu ani godzin
     if (sess <= 1 && (SZDayBlockedAll() || SZDayBlockedPerson(who))) return SZBlockDay;
+    if (sess <= 1 && SZScheduleBlocksNow() && !SZDayBlockExempt(bid)) return SZBlockSchedule;
+    if (SZCategoryBlocked(bid)) {
+        if (sess == 1 && who) { SZSub(@"hit")[who] = @YES; gUsageDirty = YES; }
+        return SZBlockCategory;
+    }
     double now = CFAbsoluteTimeGetCurrent();
     NSDictionary *rule = SZAppRule(bid);
     if (rule) {
@@ -731,6 +780,8 @@ static void SZHideOverlay(void) {
         case SZBlockAppHours:   t = [NSString stringWithFormat:@"„%@” jest teraz poza dozwolonymi godzinami.", app]; break;
         case SZBlockLevelHours: t = [NSString stringWithFormat:@"%@: teraz poza dozwolonymi godzinami.", who]; break;
         case SZBlockDay: t = SZDayBlockedAll() ? @"iPad jest zablokowany na dziś." : [NSString stringWithFormat:@"%@: zablokowane na dziś przez rodzica.", who]; break;
+        case SZBlockSchedule: t = @"Teraz poza dozwolonymi godzinami (kalendarz)."; break;
+        case SZBlockCategory: t = @"Skończył się wspólny czas tej grupy aplikacji."; break;
         default: t = @"";
     }
     NSString *badges = (_who && _session == 1) ? SZBadges(_who) : @"";
@@ -1051,7 +1102,9 @@ static BOOL SZHasGuardians(void) {
     if (lvl == 0 && isPi) { [self flash:@"π-ękny wynik! 3,14159… ale to nie jest kod 😉"]; return; } // easter egg
     if (lvl == 0) {
         gFailures++;
-        if (gFailures >= 5) { gLockoutUntil = now + 60; gFailures = 0; [self flash:@"Za dużo prób. Poczekaj minutę."]; }
+        NSInteger after = MAX(1, SZInt(gConfig[@"failPhotoAfter"], 3));
+        if (gFailures == after) SZCapturePhoto(@"Błędne kody na ekranie blokady"); // zdjęcie po N złych kodach
+        if (gFailures >= 5) { gLockoutUntil = now + 60; SZAddAlert(@"codes", @"Pięć błędnych kodów z rzędu."); gFailures = 0; [self flash:@"Za dużo prób. Poczekaj minutę."]; }
         else [self flash:@"Błędny kod."];
         return;
     }
@@ -1143,6 +1196,13 @@ static BOOL SZHasGuardians(void) {
         case SZBlockDay:
             [self flash:@"Blokadę na dziś zdejmie opiekun albo admin w panelu."];
             return NO;
+        case SZBlockSchedule:
+            [self flash:@"Teraz poza godzinami. Otworzy opiekun albo admin."];
+            return NO;
+        case SZBlockCategory:
+            if (lvl < _session) { [self flash:@"Potrzebny kod co najmniej tego samego poziomu."]; return NO; }
+            if (!SZBool(lv[@"canExtend"], NO)) { [self flash:@"Ten poziom nie może dodawać czasu."]; return NO; }
+            return YES;
         case SZBlockAppHours:
         case SZBlockLevelHours:
             if (block == SZBlockLevelHours && lvl < _session) { [self flash:@"Potrzebny kod co najmniej tego samego poziomu."]; return NO; }
@@ -1180,6 +1240,19 @@ static BOOL SZHasGuardians(void) {
             NSInteger bonus = SZInt(SZSub(@"levelBonus")[_who], 0) + SZConfigBonus(@"people", _who);
             NSInteger missing = MAX(0, (NSInteger)ceil(used) - limit - bonus);
             SZAdd(@"levelBonus", _who, missing + m);
+            break;
+        }
+        case SZBlockCategory: {
+            NSDictionary *c = SZCategoryFor(self.bid);
+            if (c) {
+                NSString *cid = c[@"id"];
+                NSInteger limit = MAX(0, SZInt(c[@"cat"][@"limit"], 0));
+                double used = [SZSub(@"cats")[cid] doubleValue] / 60.0;
+                NSInteger bonus = SZConfigBonus(@"cats", cid);
+                NSInteger missing = MAX(0, (NSInteger)ceil(used) - limit - bonus);
+                NSMutableDictionary *cb = SZSub(@"catBonus");
+                cb[cid] = @(SZInt(cb[cid], 0) + missing + m);
+            }
             break;
         }
         case SZBlockAppHours:
@@ -1396,6 +1469,14 @@ static void SZWriteStatus(NSString *error) {
 static void SZCydiaAddToSync(NSMutableDictionary *body);
 static void SZCydiaSyncOK(void);
 static void SZProcessCommands(void);
+static void SZLocationUpdate(void);
+static void SZTamperTick(void);
+static void SZAddExtrasToSync(NSMutableDictionary *body);
+static void SZExtrasSyncOK(void);
+static void SZCapturePhoto(NSString *reason);
+static NSDictionary *SZCategoryFor(NSString *bid);
+static void SZPlayAlarm(void);
+static void SZShowMessage(NSString *text);
 
 static void SZSync(void) {
     if (gSyncing) return;
@@ -1405,6 +1486,7 @@ static void SZSync(void) {
     if (![device isKindOfClass:[NSString class]] || ![token isKindOfClass:[NSString class]] || device.length != 8 || token.length != 64) return;
     NSString *server = [remote[@"server"] isKindOfClass:[NSString class]] && [remote[@"server"] length] ? remote[@"server"] : SZ_DEFAULT_SERVER;
     while ([server hasSuffix:@"/"]) server = [server substringToIndex:server.length - 1];
+    gServerBase = server; // do wysyłania zdjęć
     NSURL *url = [NSURL URLWithString:[server stringByAppendingString:@"/api.php"]];
     if (!url || ![url.scheme isEqualToString:@"https"]) { SZWriteStatus(@"Adres serwera musi zaczynać się od https://"); return; }
 
@@ -1422,6 +1504,7 @@ static void SZSync(void) {
     if (hist) body[@"history"] = hist; // do odznak w panelu
     body[@"apps"] = SZInstalledApps();
     SZCydiaAddToSync(body);
+    SZAddExtrasToSync(body);
     NSData *json = [NSJSONSerialization isValidJSONObject:body] ? [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL] : nil;
     if (!json) { SZWriteStatus(@"Nie udało się przygotować danych."); return; }
 
@@ -1461,6 +1544,7 @@ static void SZSync(void) {
                 if ([m writeToFile:SZ_CONFIG_PATH atomically:YES]) { gConfig = m; SZWriteWebRules(); SZProcessUninstalls(); }
             }
             SZCydiaSyncOK();
+            SZExtrasSyncOK();
             SZProcessCommands();
             SZWriteStatus(nil);
         });
@@ -1489,6 +1573,7 @@ static SZBannerTarget *gBannerTarget;
 @implementation SZBannerController
 - (BOOL)shouldAutorotate { return YES; }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+- (void)dismissMsg { self.view.window.hidden = YES; }
 @end
 
 // Mały przycisk „ADMIN” na środku u góry ekranu, nad wszystkimi aplikacjami. Stuknięcie = wyjście z trybu admina.
@@ -2016,6 +2101,8 @@ static NSString *SZCommandTitle(NSDictionary *c) {
     if ([a isEqual:@"remove"]) return [NSString stringWithFormat:@"Usuwanie: %@", pkg];
     if ([a isEqual:@"upgrade"]) return @"Aktualizowanie wszystkich pakietów";
     if ([a isEqual:@"upgrade_self"] || [a isEqual:@"auto"]) return @"Aktualizowanie Strażnika";
+    if ([a isEqual:@"sound"]) return @"Dźwięk „Znajdź iPad”";
+    if ([a isEqual:@"message"]) return @"Komunikat na ekranie";
     return @"Odświeżanie źródeł";
 }
 
@@ -2041,6 +2128,8 @@ static void SZStartCommand(NSString *cid, NSDictionary *c) {
         return;
     }
     if ([a isEqual:@"uicache"]) { SZRunUicache(^{ finish(0, @"uicache gotowe.", nil); }); return; }
+    if ([a isEqual:@"sound"]) { SZPlayAlarm(); finish(0, @"Odtwarzam dźwięk.", nil); return; }
+    if ([a isEqual:@"message"]) { SZShowMessage([c[@"text"] isKindOfClass:[NSString class]] ? c[@"text"] : @""); finish(0, @"Pokazano komunikat.", nil); return; }
     if ([a isEqual:@"search"]) {
         NSString *term = [c[@"term"] isKindOfClass:[NSString class]] ? c[@"term"] : @"";
         SZRunHelper(@[@"search", term], nil, ^(int code, NSString *o) { finish(code, o, nil); });
@@ -2154,6 +2243,276 @@ static void SZAutoUpdateTick(BOOL idle) {
             return;
         }
     });
+}
+
+#pragma mark - Dodatki 1.11 (dźwięk, komunikat, lokalizacja, podgląd, alarm, zdjęcie)
+
+// ---- Kalendarz tygodniowy: config.schedule = { "1".."7": ciąg 24 znaków 0/1 (godziny dozwolone) }
+static BOOL SZScheduleBlocksNow(void) {
+    NSDictionary *sch = [gConfig[@"schedule"] isKindOfClass:[NSDictionary class]] ? gConfig[@"schedule"] : nil;
+    if (!sch || !SZBool(gConfig[@"scheduleOn"], NO)) return NO;
+    NSString *day = sch[SZKey(SZWeekday())];
+    if (![day isKindOfClass:[NSString class]] || day.length < 24) return NO;
+    NSDateComponents *c = [[NSCalendar currentCalendar] components:NSCalendarUnitHour fromDate:[NSDate date]];
+    unichar ch = [day characterAtIndex:MAX(0, MIN(23, c.hour))];
+    return ch == '0'; // 0 = godzina zablokowana
+}
+
+// ---- Limit kategorii: config.categories = { catId: { name, limit, apps:[bid] } }
+static NSDictionary *SZCategoryFor(NSString *bid) {
+    NSDictionary *cats = [gConfig[@"categories"] isKindOfClass:[NSDictionary class]] ? gConfig[@"categories"] : nil;
+    for (NSString *cid in cats) {
+        NSArray *apps = [cats[cid][@"apps"] isKindOfClass:[NSArray class]] ? cats[cid][@"apps"] : nil;
+        if ([apps containsObject:bid]) return @{ @"id": cid, @"cat": cats[cid] };
+    }
+    return nil;
+}
+// Zwraca YES, gdy kategoria aplikacji wyczerpała dziś wspólny limit.
+static BOOL SZCategoryBlocked(NSString *bid) {
+    NSDictionary *c = SZCategoryFor(bid);
+    if (!c) return NO;
+    NSInteger limit = SZInt(c[@"cat"][@"limit"], 0);
+    if (limit <= 0) return NO;
+    NSString *cid = c[@"id"];
+    double used = [SZSub(@"cats")[cid] doubleValue];
+    double allowed = (limit + SZConfigBonus(@"cats", cid) + SZInt(SZSub(@"catBonus")[cid], 0)) * 60.0;
+    return used >= allowed;
+}
+
+#pragma mark Dźwięk „Znajdź iPad”
+
+static id gAlarmPlayer;
+// Generuje krótki głośny sygnał WAV (naprzemienne tony) do zapętlenia.
+static NSData *SZAlarmWav(void) {
+    int rate = 44100, secs = 2, n = rate * secs;
+    int dataLen = n * 2;
+    NSMutableData *d = [NSMutableData dataWithCapacity:44 + dataLen];
+    #define PUT32(v) { unsigned int _x = (v); [d appendBytes:&_x length:4]; }
+    #define PUT16(v) { unsigned short _x = (v); [d appendBytes:&_x length:2]; }
+    [d appendBytes:"RIFF" length:4]; PUT32(36 + dataLen); [d appendBytes:"WAVE" length:4];
+    [d appendBytes:"fmt " length:4]; PUT32(16); PUT16(1); PUT16(1); PUT32(rate); PUT32(rate * 2); PUT16(2); PUT16(16);
+    [d appendBytes:"data" length:4]; PUT32(dataLen);
+    for (int i = 0; i < n; i++) {
+        double freq = ((i / (rate / 2)) % 2) ? 1100.0 : 760.0; // na przemian wysoki/niski
+        double s = sin(2.0 * M_PI * freq * i / rate);
+        short v = (short)(s * 30000);
+        [d appendBytes:&v length:2];
+    }
+    return d;
+    #undef PUT32
+    #undef PUT16
+}
+static void SZPlayAlarm(void) {
+    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+    Class Sess = NSClassFromString(@"AVAudioSession"), Player = NSClassFromString(@"AVAudioPlayer");
+    if (Sess) {
+        id s = [Sess sharedInstance];
+        [s setCategory:@"AVAudioSessionCategoryPlayback" error:NULL]; // gra mimo wyciszenia
+        [s setActive:YES error:NULL];
+    }
+    if (!Player) return;
+    id p = [[Player alloc] initWithData:SZAlarmWav() error:NULL];
+    if (!p) return;
+    gAlarmPlayer = p;
+    [p setNumberOfLoops:14]; // ~30 s
+    [p setVolume:1.0];
+    [p play];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gAlarmPlayer == p) { [p stop]; gAlarmPlayer = nil; }
+    });
+}
+
+#pragma mark Komunikat na ekranie
+
+@interface SZMsgWindow : UIWindow
+@end
+@implementation SZMsgWindow
+@end
+static SZMsgWindow *gMsgWin;
+static void SZShowMessage(NSString *text) {
+    if (!text.length) return;
+    if (!gMsgWin) {
+        gMsgWin = [[SZMsgWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+        gMsgWin.windowLevel = UIWindowLevelStatusBar + 260;
+        gMsgWin.rootViewController = [SZBannerController new];
+    }
+    UIView *v = gMsgWin.rootViewController.view;
+    for (UIView *s in [v.subviews copy]) [s removeFromSuperview];
+    v.backgroundColor = [UIColor colorWithWhite:0 alpha:0.86];
+    CGRect b = v.bounds;
+    UILabel *icon = [[UILabel alloc] initWithFrame:CGRectMake(0, b.size.height / 2 - 170, b.size.width, 80)];
+    icon.text = @"💬"; icon.font = [UIFont systemFontOfSize:60]; icon.textAlignment = NSTextAlignmentCenter;
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(24, b.size.height / 2 - 80, b.size.width - 48, 180)];
+    l.text = text; l.numberOfLines = 0; l.font = [UIFont boldSystemFontOfSize:26]; l.textColor = [UIColor whiteColor]; l.textAlignment = NSTextAlignmentCenter;
+    UILabel *from = [[UILabel alloc] initWithFrame:CGRectMake(24, b.size.height / 2 + 110, b.size.width - 48, 24)];
+    from.text = @"— wiadomość od rodzica"; from.font = [UIFont systemFontOfSize:15]; from.textColor = [UIColor colorWithWhite:0.7 alpha:1]; from.textAlignment = NSTextAlignmentCenter;
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
+    ok.frame = CGRectMake(b.size.width / 2 - 90, b.size.height / 2 + 150, 180, 52);
+    [ok setTitle:@"OK" forState:UIControlStateNormal];
+    ok.titleLabel.font = [UIFont boldSystemFontOfSize:22];
+    [ok setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    ok.backgroundColor = [UIColor colorWithRed:0.2 green:0.55 blue:0.95 alpha:1];
+    ok.layer.cornerRadius = 12;
+    [ok addTarget:gMsgWin.rootViewController action:@selector(dismissMsg) forControlEvents:UIControlEventTouchUpInside];
+    for (UILabel *x in @[icon, l, from]) { x.autoresizingMask = UIViewAutoresizingFlexibleWidth; [v addSubview:x]; }
+    [v addSubview:ok];
+    gMsgWin.hidden = NO;
+    [gMsgWin makeKeyAndVisible];
+    SZSpeak(text);
+}
+
+#pragma mark Lokalizacja
+
+@interface SZLocDelegate : NSObject
+@property (strong) id manager;
+@property (strong) NSDictionary *last;
+@end
+static SZLocDelegate *gLoc;
+@implementation SZLocDelegate
+- (void)locationManager:(id)m didUpdateLocations:(NSArray *)locs {
+    id loc = locs.lastObject;
+    if (!loc) return;
+    struct { double lat, lng; } coord = {0, 0};
+    NSValue *cv = [loc valueForKey:@"coordinate"]; // CLLocationCoordinate2D
+    if (![cv isKindOfClass:[NSValue class]]) return;
+    [cv getValue:&coord];
+    double acc = [[loc valueForKey:@"horizontalAccuracy"] doubleValue];
+    self.last = @{ @"lat": @(coord.lat), @"lng": @(coord.lng), @"acc": @(acc), @"at": @(floor(SZNowUnix())) };
+}
+- (void)locationManager:(id)m didFailWithError:(id)e {}
+@end
+static void SZLocationUpdate(void) {
+    if (!SZBool(gConfig[@"locate"], NO)) { if (gLoc.manager) { [gLoc.manager stopUpdatingLocation]; gLoc = nil; } return; }
+    Class CLM = NSClassFromString(@"CLLocationManager");
+    if (!CLM) return;
+    if (!gLoc) {
+        gLoc = [SZLocDelegate new];
+        id m = [CLM new];
+        ((void (*)(id, SEL, id))objc_msgSend)(m, @selector(setDelegate:), gLoc);
+        if ([m respondsToSelector:@selector(setDesiredAccuracy:)]) [m setDesiredAccuracy:100.0];
+        if ([m respondsToSelector:@selector(requestAlwaysAuthorization)]) [m requestAlwaysAuthorization];
+        gLoc.manager = m;
+    }
+    [gLoc.manager startUpdatingLocation];
+}
+
+#pragma mark Zdjęcie po złych kodach
+
+static id gCapSession;
+static BOOL gCapturing;
+// Wysyła zdjęcie (base64 JPEG) do panelu: akcja "photo".
+static void SZUploadPhoto(NSData *jpeg, NSString *reason) {
+    if (!gServerBase.length || !jpeg.length) return;
+    NSString *dev = [[NSDictionary dictionaryWithContentsOfFile:SZ_REMOTE_PATH] objectForKey:@"device"];
+    NSString *tok = [[NSDictionary dictionaryWithContentsOfFile:SZ_REMOTE_PATH] objectForKey:@"token"];
+    if (!dev || !tok) return;
+    NSDictionary *body = @{ @"action": @"photo", @"device": dev, @"token": tok, @"reason": reason ?: @"",
+                            @"image": [jpeg base64EncodedStringWithOptions:0], @"at": @(floor(SZNowUnix())) };
+    NSData *json = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    if (!json) return;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[gServerBase stringByAppendingString:@"/api.php"]]];
+    req.HTTPMethod = @"POST";
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:@"Straznik" forHTTPHeaderField:@"X-Requested-With"];
+    req.HTTPBody = json;
+    Class Sess = NSClassFromString(@"NSURLSession");
+    id session = [Sess respondsToSelector:@selector(sharedSession)] ? [Sess sharedSession] : nil;
+    id task = [session dataTaskWithRequest:req];
+    if (task) [task resume];
+}
+static void SZCapturePhoto(NSString *reason) {
+    if (!SZBool(gConfig[@"failPhoto"], NO) || gCapturing) return;
+    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+    Class Session = NSClassFromString(@"AVCaptureSession"), Device = NSClassFromString(@"AVCaptureDevice"),
+          Input = NSClassFromString(@"AVCaptureDeviceInput"), Output = NSClassFromString(@"AVCaptureStillImageOutput"), Img = NSClassFromString(@"AVCaptureStillImageOutput");
+    if (!Session || !Device || !Input || !Output) return;
+    id front = nil;
+    for (id dev in [Device devicesWithMediaType:@"vide"]) if ([[dev valueForKey:@"position"] integerValue] == 2) front = dev; // 2 = przednia
+    if (!front) return;
+    id in = [Input deviceInputWithDevice:front error:NULL];
+    id sess = [Session new], out = [Output new];
+    if (![sess canAddInput:in]) return;
+    [sess addInput:in];
+    if ([sess canAddOutput:out]) [sess addOutput:out]; else return;
+    gCapSession = sess;
+    gCapturing = YES;
+    [sess startRunning];
+    id conn = [out connectionWithMediaType:@"vide"];
+    if (!conn) { [sess stopRunning]; gCapSession = nil; gCapturing = NO; return; }
+    // Chwila na ekspozycję, potem zrób zdjęcie.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        {
+            [out captureStillImageAsynchronouslyFromConnection:conn completionHandler:^(id buf, id err) {
+                NSData *jpeg = buf ? [Img jpegStillImageNSDataRepresentation:buf] : nil;
+                if (jpeg) {
+                    // zmniejsz do ~640 px
+                    UIImage *im = [UIImage imageWithData:jpeg];
+                    CGFloat sc = im.size.width > 640 ? 640.0 / im.size.width : 1.0;
+                    if (sc < 1.0) {
+                        UIGraphicsBeginImageContext(CGSizeMake(im.size.width * sc, im.size.height * sc));
+                        [im drawInRect:CGRectMake(0, 0, im.size.width * sc, im.size.height * sc)];
+                        im = UIGraphicsGetImageFromCurrentImageContext();
+                        UIGraphicsEndImageContext();
+                    }
+                    SZUploadPhoto(UIImageJPEGRepresentation(im, 0.5), reason);
+                }
+                [sess stopRunning];
+                gCapSession = nil; gCapturing = NO;
+            }];
+        }
+    });
+}
+
+#pragma mark Alarm o próbie obejścia (zmiana zegara, serie złych kodów)
+
+static NSMutableDictionary *gAlerts;  // wysyłane w synchronizacji, czyszczone po OK
+static void SZAddAlert(NSString *kind, NSString *detail) {
+    if (!SZBool(gConfig[@"tamper"], NO)) return;
+    if (!gAlerts) { NSMutableDictionary *a = [[NSDictionary dictionaryWithContentsOfFile:SZ_ALERTS_PATH] mutableCopy]; gAlerts = a ?: [NSMutableDictionary dictionary]; }
+    NSMutableArray *list = [gAlerts[@"list"] isKindOfClass:[NSArray class]] ? [gAlerts[@"list"] mutableCopy] : [NSMutableArray array];
+    [list addObject:@{ @"kind": kind, @"detail": detail ?: @"", @"at": @(floor(SZNowUnix())) }];
+    if (list.count > 50) [list removeObjectsInRange:NSMakeRange(0, list.count - 50)];
+    gAlerts[@"list"] = list;
+    [gAlerts writeToFile:SZ_ALERTS_PATH atomically:YES];
+    gLastSync = 0;
+}
+// Wykrywanie ręcznej zmiany zegara: porównujemy czas ścienny z czasem pracy systemu (monotoniczny).
+static void SZTamperTick(void) {
+    if (!SZBool(gConfig[@"tamper"], NO)) return;
+    static double lastWall, lastUptime;
+    double wall = SZNowUnix();
+    double uptime = [[NSProcessInfo processInfo] systemUptime];
+    if (lastWall > 0) {
+        double expected = lastWall + (uptime - lastUptime);
+        double diff = wall - expected;
+        if (fabs(diff) > 600) // skok większy niż 10 min = ręczna zmiana zegara
+            SZAddAlert(@"clock", [NSString stringWithFormat:@"Zegar przesunięty o %ld min.", (long)(diff / 60)]);
+    }
+    lastWall = wall;
+    lastUptime = uptime;
+}
+
+#pragma mark Dane do synchronizacji (podgląd, lokalizacja, alarmy)
+
+static void SZAddExtrasToSync(NSMutableDictionary *body) {
+    SpringBoard *sb = (SpringBoard *)[UIApplication sharedApplication];
+    SBApplication *front = [sb respondsToSelector:@selector(_accessibilityFrontMostApplication)] ? [sb _accessibilityFrontMostApplication] : nil;
+    NSString *bid = [front bundleIdentifier];
+    NSMutableDictionary *live = [NSMutableDictionary dictionary];
+    live[@"at"] = @(floor(SZNowUnix()));
+    if (bid) { live[@"bid"] = bid; live[@"app"] = SZAppName(bid); }
+    else live[@"app"] = @"Ekran główny";
+    UIDevice *dv = [UIDevice currentDevice];
+    dv.batteryMonitoringEnabled = YES;
+    if (dv.batteryLevel >= 0) live[@"battery"] = @((int)(dv.batteryLevel * 100));
+    NSString *who = bid ? SZSessionWho(bid) : nil;
+    if (who) live[@"who"] = SZPersonName(gConfig, who);
+    body[@"live"] = live;
+    if (gLoc.last) body[@"location"] = gLoc.last;
+    if (gAlerts[@"list"]) body[@"alerts"] = gAlerts[@"list"];
+}
+static void SZExtrasSyncOK(void) {
+    if (gAlerts[@"list"]) { [gAlerts removeObjectForKey:@"list"]; [[NSFileManager defaultManager] removeItemAtPath:SZ_ALERTS_PATH error:NULL]; }
 }
 
 #pragma mark - Nagrody za naukę (integracja ze Skokiem)
@@ -2353,6 +2712,8 @@ static void SZTick(void) {
             SBApplication *front = [sbApp respondsToSelector:@selector(_accessibilityFrontMostApplication)] ? [sbApp _accessibilityFrontMostApplication] : nil;
             SZProcessCommands();
             SZAutoUpdateTick(locked || !front);
+            SZLocationUpdate();
+            SZTamperTick();
         }
     }
     if (!SZEnabled()) {
@@ -2423,6 +2784,8 @@ static void SZTick(void) {
     if (dt > 0 && sess < 3) {
         SZAdd(@"apps", bid, dt);
         if (who) SZAdd(@"papps", SZPairKey(who, bid), dt);
+        NSDictionary *cat = SZCategoryFor(bid);
+        if (cat) SZAdd(@"cats", cat[@"id"], dt); // wspólny czas kategorii
         NSDictionary *rule = SZAppRule(bid);
         if ((sess == 1 || sess == 2) && SZBool(rule[@"countLevel"], YES)) {
             SZAdd(@"levels", SZKey(sess), dt);
@@ -2540,11 +2903,54 @@ static SZTimerTarget *gTimerTarget;
 
 %end
 
+// W trybie admina zapis zmiany reguły aplikacji (wymagany poziom) do pliku i wysłanie do panelu.
+static void SZSetAppLevel(NSString *bid, NSInteger level) {
+    NSData *data = [NSData dataWithContentsOfFile:SZ_CONFIG_PATH];
+    NSMutableDictionary *cfg = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainersAndLeaves format:NULL error:NULL] : nil;
+    if (![cfg isKindOfClass:[NSMutableDictionary class]]) cfg = [NSMutableDictionary dictionary];
+    NSMutableDictionary *apps = [cfg[@"apps"] isKindOfClass:[NSMutableDictionary class]] ? cfg[@"apps"] : [NSMutableDictionary dictionary];
+    NSMutableDictionary *rule = [apps[bid] isKindOfClass:[NSDictionary class]] ? [apps[bid] mutableCopy] : [NSMutableDictionary dictionary];
+    if (level < 0) [rule removeObjectForKey:@"level"]; else rule[@"level"] = @(level);
+    apps[bid] = rule;
+    cfg[@"apps"] = apps;
+    cfg[@"rev"] = @(SZInt(cfg[@"rev"], 0) + 1);
+    SZMigratePeople(cfg);
+    if ([cfg writeToFile:SZ_CONFIG_PATH atomically:YES]) gConfig = cfg;
+    gLastSync = 0;
+}
+
+static void SZShowLevelPicker(NSString *bid, NSString *name) {
+    NSInteger cur = SZRequiredLevel(bid);
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:name
+        message:[NSString stringWithFormat:@"Wymagany kod teraz: %@. Wybierz nowy:", cur == 0 ? @"brak" : SZLevelName(gConfig, cur)]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *opts = @[@[@"Bez kodu", @0], @[SZLevelName(gConfig, 1), @1], @[SZLevelName(gConfig, 2), @2], @[SZLevelName(gConfig, 3), @3]];
+    for (NSArray *o in opts) {
+        NSInteger lvl = [o[1] integerValue];
+        UIAlertAction *a = [UIAlertAction actionWithTitle:(lvl == cur ? [o[0] stringByAppendingString:@" ✓"] : o[0]) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            SZSetAppLevel(bid, lvl);
+            SZToast([NSString stringWithFormat:@"%@: wymaga teraz %@", name, lvl == 0 ? @"– bez kodu" : SZLevelName(gConfig, lvl)]);
+        }];
+        [ac addAction:a];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"Anuluj" style:UIAlertActionStyleCancel handler:nil]];
+    UIWindow *w = [UIApplication sharedApplication].keyWindow;
+    UIViewController *root = w.rootViewController;
+    while (root.presentedViewController) root = root.presentedViewController;
+    if (ac.popoverPresentationController) { ac.popoverPresentationController.sourceView = root.view; ac.popoverPresentationController.sourceRect = CGRectMake(root.view.bounds.size.width / 2, root.view.bounds.size.height / 2, 1, 1); ac.popoverPresentationController.permittedArrowDirections = 0; }
+    [root presentViewController:ac animated:YES completion:nil];
+}
+
 // Przytrzymanie ikony poza trybem admina nic nie robi: przestawianie i usuwanie aplikacji tylko w trybie admina.
 %hook SBIconController
 
 - (void)iconHandleLongPress:(SBIconView *)iconView {
-    if (gAdminMode || !SZEnabled()) { %orig; return; }
+    if (!SZEnabled()) { %orig; return; }
+    if (!gAdminMode) return; // poza trybem admina przytrzymanie nic nie robi
+    id icon = [iconView respondsToSelector:@selector(icon)] ? [iconView icon] : nil;
+    NSString *bid = [icon respondsToSelector:@selector(applicationBundleIdentifier)] ? [icon applicationBundleIdentifier] : nil;
+    if (!bid.length) { %orig; return; } // foldery itp. – zwykłe zachowanie
+    SZShowLevelPicker(bid, [icon respondsToSelector:@selector(displayName)] ? [icon displayName] : bid);
 }
 
 %end
