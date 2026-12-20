@@ -77,6 +77,14 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Jeden iPad w kilku kontach (od 1.15.0)
+
+iPad może być połączony z maksymalnie **5 kontami e-mail** (np. mama, tata, babcia). Pierwsze konto, które doda iPada, jest **właścicielem**. Kolejna osoba loguje się swoim e-mailem i w „Moje iPady” → **Dodaj iPada** wpisuje kod urządzenia i kod admina – iPad pojawia się na jej liście obok jej własnych iPadów.
+- Wszystkie konta mają pełne uprawnienia do tego iPada i dostają maile (prośby, alarmy, raport tygodniowy).
+- Przycisk **Konta** przy iPadzie pokazuje listę kont (np. 3/5). Właściciel może usunąć inne konto; każde konto może samo odłączyć iPada („Usuń iPada z konta”).
+- Gdy właściciel odłączy iPada, właścicielem zostaje najstarsze z pozostałych kont.
+- Szóste konto dostaje komunikat, że limit 5 kont jest wykorzystany.
+
 ## Logowanie w panelu (od 1.13.0)
 
 Panel webowy (`multiplicatingkid.pl/guarder`) ma jedno okno logowania: **kod urządzenia + Twój kod**. Strażnik sam rozpoznaje, kim jesteś:

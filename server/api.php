@@ -66,8 +66,8 @@ function sz_admin_device(PDO $db, string $code, bool $lock = false) {
 }
 
 function device_for_user(PDO $db, int $userId, string $code, bool $lock = false): array {
-    $st = $db->prepare('SELECT * FROM sz_devices WHERE code = ? AND user_id = ?' . ($lock ? ' FOR UPDATE' : ''));
-    $st->execute([$code, $userId]);
+    $st = $db->prepare('SELECT d.* FROM sz_devices d WHERE d.code = ? AND (d.user_id = ? OR EXISTS (SELECT 1 FROM sz_device_users m WHERE m.device_id = d.id AND m.user_id = ?))' . ($lock ? ' FOR UPDATE' : ''));
+    $st->execute([$code, $userId, $userId]);
     $d = $st->fetch();
     if (!$d) sz_fail(404, 'Nie masz takiego iPada na koncie.');
     return $d;
@@ -223,11 +223,14 @@ case 'change_password': {
 case 'me': {
     $u = sz_current_user();
     if (!$u) sz_out(200, ['ok' => true, 'user' => null, 'registration' => !empty(sz_config()['allow_registration'])]);
-    $st = $db->prepare('SELECT code, name, seen_at, version FROM sz_devices WHERE user_id = ? ORDER BY created_at');
-    $st->execute([$u['id']]);
+    $st = $db->prepare('SELECT d.id, d.code, d.name, d.seen_at, d.version, d.user_id,
+            (SELECT COUNT(*) FROM sz_device_users m2 WHERE m2.device_id = d.id) AS members
+        FROM sz_devices d WHERE d.user_id = ? OR EXISTS (SELECT 1 FROM sz_device_users m WHERE m.device_id = d.id AND m.user_id = ?) ORDER BY d.created_at');
+    $st->execute([$u['id'], $u['id']]);
     $devices = [];
     foreach ($st->fetchAll() as $d) {
-        $devices[] = ['code' => $d['code'], 'name' => $d['name'] ?: '', 'seen' => (int)$d['seen_at'], 'version' => $d['version'] ?: ''];
+        $devices[] = ['code' => $d['code'], 'name' => $d['name'] ?: '', 'seen' => (int)$d['seen_at'], 'version' => $d['version'] ?: '',
+                      'owner' => (int)$d['user_id'] === (int)$u['id'], 'accounts' => 1 + (int)$d['members']];
     }
     sz_out(200, ['ok' => true, 'user' => ['email' => $u['email']], 'devices' => $devices, 'now' => $now]);
 }
@@ -237,7 +240,7 @@ case 'pair': {
     $u = sz_require_user();
     $code = sz_device_code($req['device'] ?? '');
     if (sz_limited('pair-ip', sz_ip(), 30, 3600) || sz_limited('pair', $code, 5, 900)) sz_fail(429, 'Za dużo prób. Spróbuj za 15 minut.');
-    $st = $db->prepare('SELECT user_id, config FROM sz_devices WHERE code = ?');
+    $st = $db->prepare('SELECT id, user_id, config FROM sz_devices WHERE code = ?');
     $st->execute([$code]);
     $d = $st->fetch();
     $cfg = $d ? sz_json_decode($d['config']) : null;
@@ -251,19 +254,56 @@ case 'pair': {
         sz_record_fail('pair-ip', sz_ip());
         sz_fail(403, 'Błędny kod admina tego iPada.');
     }
-    if ($d['user_id'] !== null && (int)$d['user_id'] !== (int)$u['id']) {
-        sz_fail(409, 'Ten iPad jest już przypisany do innego konta. Na iPadzie wygeneruj nowy kod urządzenia.');
-    }
     sz_clear_fails('pair', $code);
     $name = sz_cut((string)($req['name'] ?? ''), 60);
-    $db->prepare('UPDATE sz_devices SET user_id = ?, name = ? WHERE code = ?')->execute([$u['id'], $name !== '' ? $name : 'iPad', $code]);
-    sz_out(200, ['ok' => true]);
+    if ($d['user_id'] === null) {
+        // Pierwsze konto zostaje właścicielem.
+        $db->prepare('UPDATE sz_devices SET user_id = ?, name = ? WHERE code = ?')->execute([$u['id'], $name !== '' ? $name : 'iPad', $code]);
+        sz_out(200, ['ok' => true]);
+    }
+    $accounts = sz_device_accounts($db, $d);
+    foreach ($accounts as $a) if ($a['id'] === (int)$u['id']) sz_out(200, ['ok' => true]); // już ma dostęp
+    if (count($accounts) >= SZ_MAX_ACCOUNTS) sz_fail(409, 'Ten iPad jest już połączony z ' . SZ_MAX_ACCOUNTS . ' kontami (to maksimum). Właściciel może usunąć któreś konto w „Moje iPady” → Konta.');
+    $db->prepare('INSERT INTO sz_device_users (device_id, user_id, added) VALUES (?, ?, ?)')->execute([$d['id'], $u['id'], $now]);
+    sz_out(200, ['ok' => true, 'shared' => true]);
 }
 
 case 'unpair': {
     $u = sz_require_user();
     $code = sz_device_code($req['device'] ?? '');
-    $db->prepare('UPDATE sz_devices SET user_id = NULL WHERE code = ? AND user_id = ?')->execute([$code, $u['id']]);
+    $db->beginTransaction();
+    $d = device_for_user($db, (int)$u['id'], $code, true);
+    if ((int)$d['user_id'] === (int)$u['id']) {
+        // Właściciel odchodzi: najstarsze dodatkowe konto zostaje właścicielem.
+        $st = $db->prepare('SELECT user_id FROM sz_device_users WHERE device_id = ? ORDER BY added, user_id LIMIT 1');
+        $st->execute([$d['id']]);
+        $next = $st->fetchColumn();
+        if ($next !== false) {
+            $db->prepare('DELETE FROM sz_device_users WHERE device_id = ? AND user_id = ?')->execute([$d['id'], $next]);
+            $db->prepare('UPDATE sz_devices SET user_id = ? WHERE id = ?')->execute([$next, $d['id']]);
+        } else {
+            $db->prepare('UPDATE sz_devices SET user_id = NULL WHERE id = ?')->execute([$d['id']]);
+        }
+    } else {
+        $db->prepare('DELETE FROM sz_device_users WHERE device_id = ? AND user_id = ?')->execute([$d['id'], $u['id']]);
+    }
+    $db->commit();
+    sz_out(200, ['ok' => true]);
+}
+
+case 'device_accounts': {
+    $u = sz_require_user();
+    $d = device_for_user($db, (int)$u['id'], sz_device_code($req['device'] ?? ''));
+    $list = array_map(function ($a) use ($u) { return ['id' => $a['id'], 'email' => $a['email'], 'owner' => $a['owner'], 'me' => $a['id'] === (int)$u['id']]; }, sz_device_accounts($db, $d));
+    sz_out(200, ['ok' => true, 'accounts' => $list, 'max' => SZ_MAX_ACCOUNTS, 'isOwner' => (int)$d['user_id'] === (int)$u['id']]);
+}
+
+case 'remove_account': {
+    // Tylko właściciel usuwa inne konto z iPada.
+    $u = sz_require_user();
+    $d = device_for_user($db, (int)$u['id'], sz_device_code($req['device'] ?? ''));
+    if ((int)$d['user_id'] !== (int)$u['id']) sz_fail(403, 'Konta usuwa tylko właściciel iPada.');
+    $db->prepare('DELETE FROM sz_device_users WHERE device_id = ? AND user_id = ?')->execute([$d['id'], (int)($req['user'] ?? 0)]);
     sz_out(200, ['ok' => true]);
 }
 
@@ -272,7 +312,8 @@ case 'rename_device': {
     $code = sz_device_code($req['device'] ?? '');
     $name = sz_cut((string)($req['name'] ?? ''), 60);
     if ($name === '') sz_fail(400, 'Podaj nazwę.');
-    $db->prepare('UPDATE sz_devices SET name = ? WHERE code = ? AND user_id = ?')->execute([$name, $code, $u['id']]);
+    $d = device_for_user($db, (int)$u['id'], $code);
+    $db->prepare('UPDATE sz_devices SET name = ? WHERE id = ?')->execute([$name, $d['id']]);
     sz_out(200, ['ok' => true]);
 }
 

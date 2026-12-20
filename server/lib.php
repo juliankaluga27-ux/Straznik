@@ -112,6 +112,16 @@ function sz_schema(PDO $db) {
     // 1.11: podgląd na żywo, lokalizacja, alarmy, zdjęcia.
     $cols = $db->query("SHOW COLUMNS FROM sz_devices LIKE 'live'")->fetch();
     if (!$cols) $db->exec("ALTER TABLE sz_devices ADD COLUMN live TEXT NULL, ADD COLUMN location TEXT NULL, ADD COLUMN alerts MEDIUMTEXT NULL, ADD COLUMN alerts_notified TEXT NULL");
+    // 1.15: jeden iPad w kilku kontach (właściciel w sz_devices.user_id + do 4 dodatkowych).
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_device_users (
+        device_id INT UNSIGNED NOT NULL,
+        user_id INT UNSIGNED NOT NULL,
+        added INT NOT NULL,
+        PRIMARY KEY (device_id, user_id),
+        KEY (user_id),
+        CONSTRAINT fk_sz_du_dev FOREIGN KEY (device_id) REFERENCES sz_devices(id) ON DELETE CASCADE,
+        CONSTRAINT fk_sz_du_user FOREIGN KEY (user_id) REFERENCES sz_users(id) ON DELETE CASCADE
+    ) CHARACTER SET utf8mb4");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_photos (id INTEGER PRIMARY KEY AUTO_INCREMENT, device_id INTEGER NOT NULL, reason VARCHAR(80), image MEDIUMTEXT, at INTEGER, created INTEGER) CHARACTER SET utf8mb4");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_attempts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -491,9 +501,7 @@ function sz_notify_requests(PDO $db, array $dev, array $cfg) {
         if (!in_array($key, $sent, true)) $new[$key] = $r;
     }
     if (!$new) return;
-    $st = $db->prepare('SELECT email FROM sz_users WHERE id = ?');
-    $st->execute([$dev['user_id']]);
-    $adminEmail = (string)$st->fetchColumn();
+    $adminEmails = sz_device_emails($db, $dev);
     $guardianEmails = [];
     foreach ((array)($cfg['people'] ?? []) as $p) {
         if ((int)($p['rank'] ?? 1) === 2 && !empty($p['email']) && filter_var($p['email'], FILTER_VALIDATE_EMAIL)) $guardianEmails[] = $p['email'];
@@ -518,7 +526,7 @@ function sz_notify_requests(PDO $db, array $dev, array $cfg) {
         $toGuardians = ($r['to'] ?? 'admin') === 'guardians' && $guardianEmails;
         $body .= "\n\nOdpowiedz w panelu: " . $panel . ($toGuardians ? " (zaloguj się jako opiekun)." : " (zakładka Prośby).") . "\n\n— Strażnik";
         $subject = 'Strażnik: prośba od ' . ($r['byName'] ?? ($child ? 'dziecka' : 'opiekuna'));
-        foreach ($toGuardians ? $guardianEmails : [$adminEmail] as $to) sz_mail($to, $subject, $body);
+        foreach ($toGuardians ? $guardianEmails : $adminEmails as $to) sz_mail($to, $subject, $body);
         $sent[] = $key;
     }
     $db->prepare('UPDATE sz_devices SET notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -300)), $dev['id']]);
@@ -599,7 +607,7 @@ function sz_week_report(array $dev, array $cfg, array $history, array $days) {
 // Po zakończonym tygodniu wysyła raport mailem właścicielowi każdego iPada (raz na tydzień, kilka iPadów na zapytanie).
 function sz_weekly_reports(PDO $db, int $now = 0) {
     list($week, $days) = sz_last_week($now);
-    $st = $db->prepare('SELECT d.*, u.email FROM sz_devices d JOIN sz_users u ON u.id = d.user_id WHERE d.report_week IS NULL OR d.report_week <> ? LIMIT 5');
+    $st = $db->prepare('SELECT d.* FROM sz_devices d WHERE d.user_id IS NOT NULL AND (d.report_week IS NULL OR d.report_week <> ?) LIMIT 5');
     $st->execute([$week]);
     $panel = (sz_https() ? 'https' : 'http') . '://' . explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0] . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
     foreach ($st->fetchAll() as $dev) {
@@ -611,7 +619,7 @@ function sz_weekly_reports(PDO $db, int $now = 0) {
         if (!is_array($cfg) || (isset($cfg['weeklyReport']) && !$cfg['weeklyReport'])) continue;
         $text = sz_week_report($dev, $cfg, (array)(sz_json_decode($dev['history'] ?? '') ?: []), $days);
         if ($text === null) continue;
-        sz_mail((string)$dev['email'], 'Strażnik: raport tygodnia (' . ($dev['name'] ?: $dev['code']) . ')', $text . "\nPanel: " . $panel . "\nRaporty wyłączysz w panelu: Ogólne → Raport tygodniowy.\n\n— Strażnik");
+        foreach (sz_device_emails($db, $dev) as $to) sz_mail($to, 'Strażnik: raport tygodnia (' . ($dev['name'] ?: $dev['code']) . ')', $text . "\nPanel: " . $panel . "\nRaporty wyłączysz w panelu: Ogólne → Raport tygodniowy.\n\n— Strażnik");
     }
 }
 
@@ -648,6 +656,27 @@ function sz_clean_commands(array $cfg): array {
     return $cfg;
 }
 
+// ---------- Kilka kont na jednym iPadzie (1.15) ----------
+
+define('SZ_MAX_ACCOUNTS', 5);
+
+// Konta z dostępem do iPada: [ [id, email, owner], ... ] – właściciel pierwszy.
+function sz_device_accounts(PDO $db, array $dev): array {
+    $out = [];
+    if (!empty($dev['user_id'])) {
+        $st = $db->prepare('SELECT id, email FROM sz_users WHERE id = ?');
+        $st->execute([$dev['user_id']]);
+        if ($u = $st->fetch()) $out[] = ['id' => (int)$u['id'], 'email' => $u['email'], 'owner' => true];
+    }
+    $st = $db->prepare('SELECT u.id, u.email FROM sz_device_users m JOIN sz_users u ON u.id = m.user_id WHERE m.device_id = ? ORDER BY m.added, m.user_id');
+    $st->execute([$dev['id']]);
+    foreach ($st->fetchAll() as $u) $out[] = ['id' => (int)$u['id'], 'email' => $u['email'], 'owner' => false];
+    return $out;
+}
+function sz_device_emails(PDO $db, array $dev): array {
+    return array_values(array_unique(array_filter(array_map(function ($a) { return (string)$a['email']; }, sz_device_accounts($db, $dev)))));
+}
+
 // ---------- Zdjęcia i alarmy (1.11) ----------
 
 function sz_recent_photos(PDO $db, int $deviceId): array {
@@ -661,10 +690,8 @@ function sz_notify_alerts(PDO $db, array $dev) {
     $alerts = sz_json_decode($dev['alerts'] ?? '') ?: [];
     if (!$alerts || empty($dev['user_id'])) return;
     $sent = sz_json_decode($dev['alerts_notified'] ?? '') ?: [];
-    $st = $db->prepare('SELECT email FROM sz_users WHERE id = ?');
-    $st->execute([$dev['user_id']]);
-    $email = (string)$st->fetchColumn();
-    if (!$email) return;
+    $emails = sz_device_emails($db, $dev);
+    if (!$emails) return;
     $labels = ['clock' => 'Zmiana zegara', 'codes' => 'Błędne kody'];
     $fresh = [];
     foreach ($alerts as $a) {
@@ -675,7 +702,7 @@ function sz_notify_alerts(PDO $db, array $dev) {
     }
     if (!$fresh) return;
     $body = "Strażnik wykrył próbę obejścia na iPadzie \"" . ($dev['name'] ?: $dev['code']) . "\":\n\n- " . implode("\n- ", $fresh) . "\n\n— Strażnik";
-    sz_mail($email, 'Strażnik: alarm bezpieczeństwa', $body);
+    foreach ($emails as $email) sz_mail($email, 'Strażnik: alarm bezpieczeństwa', $body);
     $db->prepare('UPDATE sz_devices SET alerts_notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -200)), $dev['id']]);
 }
 

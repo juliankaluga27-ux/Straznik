@@ -1,17 +1,17 @@
 {
-  "version": "1.14.0",
+  "version": "1.15.0",
   "date": "2026-12-20",
   "minPhp": "7.0",
   "changes": [
-    "Po kodzie admina wybór: pełne uprawnienia albo uprawnienia wybranego opiekuna"
+    "Jeden iPad w maksymalnie 5 kontach e-mail (właściciel + 4)"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
     "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
-    "api.php": "01deb3c13f96c9431255e775481320855dee35757ebc5ff7b5756e12d6d2ac45",
+    "api.php": "f9ca3d388ee38b9b2b8045c3930080c29a694f9ee9abc4410b5367aa7290a756",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "9b399e49a8504c4283ba23a32d520f4d198bbefed76e747688c496daa63dd2a4",
-    "lib.php": "b8cf734b9a9b5f4f2cc0ddf5f6dc81a492f965575648b8b5e29ca3ee95290cfe"
+    "index.html": "d1216771b9d9b3ae7db1500ef352553304732d5fb1007a6125ad8db09f127e24",
+    "lib.php": "264b91e03156107b3107747aa76b12fa0cd122ad081f30863403cd3bafc9edb2"
   }
 }

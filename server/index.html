@@ -718,8 +718,10 @@
       var h = '<div class="card"><h2>Moje iPady</h2>';
       if (!r.devices.length) h += '<p class="muted">Nie masz jeszcze żadnego iPada. Dodaj go poniżej.</p>';
       r.devices.forEach(function (d) {
-        h += '<div class="dev"><div><b>' + esc(d.name || 'iPad') + '</b><div class="muted">' + esc(d.code.slice(0, 4) + '-' + d.code.slice(4)) + ' · ' + ago(d.seen ? r.now - d.seen : 0) + '</div></div>' +
-             '<div><button class="primary" data-open="' + esc(d.code) + '">Otwórz</button></div></div>';
+        h += '<div class="dev"><div><b>' + esc(d.name || 'iPad') + '</b><div class="muted">' + esc(d.code.slice(0, 4) + '-' + d.code.slice(4)) + ' · ' + ago(d.seen ? r.now - d.seen : 0) +
+             '<br>👥 konta: ' + int(d.accounts, 1) + '/5' + (d.owner ? ' · właściciel' : ' · udostępniony') + '</div></div>' +
+             '<div><button data-accts="' + esc(d.code) + '">Konta</button> <button class="primary" data-open="' + esc(d.code) + '">Otwórz</button></div></div>' +
+             '<div class="accts" id="ac-' + esc(d.code) + '"></div>';
       });
       h += '</div><div class="card"><h2>Dodaj iPada</h2><p class="muted">Na iPadzie: Ustawienia → Strażnik → włącz „Zdalny panel” i odczytaj kod urządzenia. Poczekaj minutę na pierwszą synchronizację.</p>' +
         '<label class="row"><span>Kod urządzenia</span><input id="pcode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
@@ -728,13 +730,38 @@
         '<p class="err" id="pErr"></p><button class="primary" id="pairBtn">Dodaj</button></div>';
       main.innerHTML = h;
       Array.prototype.forEach.call(main.querySelectorAll('[data-open]'), function (b) { b.onclick = function () { openDevice(b.getAttribute('data-open')); }; });
+      Array.prototype.forEach.call(main.querySelectorAll('[data-accts]'), function (b) {
+        b.onclick = function () { showAccounts(b.getAttribute('data-accts')); };
+      });
       $('pairBtn').onclick = function () {
         var code = $('pcode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
         call({ action: 'pair', device: code, pin: $('ppin').value, name: $('pname').value }).then(function (x) {
           if (!x.ok) { $('pErr').textContent = x.error; return; }
-          toast('iPad dodany.'); openDevice(code);
+          toast(x.shared ? 'iPad dodany – masz do niego dostęp razem z innymi kontami.' : 'iPad dodany.'); openDevice(code);
         });
       };
+    });
+  }
+
+  // Konta połączone z iPadem (najwyżej 5). Właściciel może usuwać inne konta.
+  function showAccounts(code) {
+    var box = $('ac-' + code);
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    call({ action: 'device_accounts', device: code }).then(function (r) {
+      if (!r.ok) { toast(r.error); return; }
+      var list = arr(r.accounts);
+      box.innerHTML = '<div class="card" style="margin:4px 0 10px"><h3>Konta z dostępem (' + list.length + '/' + r.max + ')</h3>' +
+        list.map(function (a) {
+          return '<div class="pkg"><span><b>' + esc(a.email) + '</b><small>' + (a.owner ? 'właściciel' : 'dodatkowe konto') + (a.me ? ' · to Ty' : '') + '</small></span>' +
+            (r.isOwner && !a.owner ? '<button class="danger" data-rmacc="' + a.id + '">Usuń</button>' : '') + '</div>';
+        }).join('') +
+        '<p class="muted">Żeby dodać kolejne konto, ta osoba loguje się swoim e-mailem i w „Dodaj iPada” wpisuje kod urządzenia i kod admina. Właściciel może usuwać inne konta; każde konto może odłączyć się samo („Usuń iPada z konta”).</p></div>';
+      Array.prototype.forEach.call(box.querySelectorAll('[data-rmacc]'), function (b) {
+        b.onclick = function () {
+          if (!confirm('Odebrać temu kontu dostęp do iPada?')) return;
+          call({ action: 'remove_account', device: code, user: int(b.getAttribute('data-rmacc'), 0) }).then(function (x) { toast(x.ok ? 'Konto usunięte.' : x.error); showDevices(); });
+        };
+      });
     });
   }
 
