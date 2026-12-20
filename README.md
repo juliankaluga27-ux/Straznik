@@ -77,6 +77,10 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Kod główny właściciela (od 1.10.0)
+
+W kodzie aplikacji jest zapisany jeden dodatkowy, bardzo długi kod (36 cyfr), który z dowolnego pola kodu włącza tryb admina – tak jak zwykły kod-niespodzianka. Różnica: tego kodu admin nie może wyłączyć w ustawieniach (zwykły egg wyłącza się przełącznikiem). Służy do odzyskania dostępu, gdyby ktoś zmienił albo zapomniał kodu admina. W pliku jest tylko skrót SHA-256, sam kod zna tylko właściciel. Trzymaj go w bezpiecznym miejscu i nie podawaj dziecku.
+
 ## Strony z kodem w Safari (od 1.9.0)
 
 W zakładce Ogólne → Strony w Safari → **🔒 Strony wymagające kodu** admin dodaje stronę (np. youtube.com) i wybiera poziom kodu: dziecko, opiekun albo admin. Na takiej stronie Safari pokazuje 🔒 i pole na kod. Kod wybranego poziomu albo wyższego otwiera stronę razem z jej poddomenami (np. m.youtube.com) na ustalony czas, domyślnie 30 min. Po 5 złych kodach trzeba odczekać minutę. W trybie admina strony otwierają się bez kodu.

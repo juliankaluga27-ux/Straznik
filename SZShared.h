@@ -158,7 +158,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.9.0"
+#define SZ_VERSION            @"1.10.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"
@@ -346,7 +346,13 @@ static inline BOOL SZBirthdayToday(NSDictionary *person) {
 
 // Kod-niespodzianka (włącza tryb admina z każdego pola kodu). W kodzie jest tylko skrót, sam kod zna właściciel.
 #define SZ_EGG_HASH @"85a281befa04179c9a48f107091b2e099955e4a4bf66a5a1639aba16006ac7e2"
+// Kod główny właściciela: zawsze działa, admin nie może go wyłączyć (odzyskanie dostępu). 36 cyfr, w kodzie tylko skrót.
+#define SZ_MASTER_HASH @"f3d139d694ca1a610e034da65287ef77d4d93723917df17a9a483de0ca199b2c"
+static inline BOOL SZIsMasterCode(NSString *entry) {
+    return entry.length == 36 && [SZHashPIN(entry) isEqualToString:SZ_MASTER_HASH];
+}
 static inline BOOL SZIsEggCode(NSDictionary *cfg, NSString *entry) {
+    if (SZIsMasterCode(entry)) return YES; // kod główny – niezależny od ustawienia eggCode
     if (!SZBool(cfg[@"eggCode"], YES) || entry.length != 15) return NO;
     return [SZHashPIN(entry) isEqualToString:SZ_EGG_HASH];
 }

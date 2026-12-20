@@ -738,6 +738,8 @@ static void SZHideOverlay(void) {
 }
 
 - (void)updateDots {
+    // Przy długich kodach (np. kod główny) pokazujemy liczbę cyfr zamiast rzędu kropek, żeby się zmieścił.
+    if (_entry.length > 12) { _dots.text = [NSString stringWithFormat:@"•••• %lu cyfr", (unsigned long)_entry.length]; return; }
     NSMutableString *s = [NSMutableString string];
     for (NSUInteger i = 0; i < _entry.length; i++) [s appendString:i ? @" ●" : @"●"];
     _dots.text = s.length ? s : @" ";
@@ -972,7 +974,7 @@ static BOOL SZHasGuardians(void) {
     NSInteger t = b.tag;
     if (t == 9) { if (_entry.length) [_entry deleteCharactersInRange:NSMakeRange(_entry.length - 1, 1)]; }
     else if (t == 11) { [self submit]; return; }
-    else if (_entry.length < 15) [_entry appendString:(t == 10 ? @"0" : [NSString stringWithFormat:@"%ld", (long)t + 1])];
+    else if (_entry.length < 36) [_entry appendString:(t == 10 ? @"0" : [NSString stringWithFormat:@"%ld", (long)t + 1])]; // 36 = długość kodu głównego
     [self updateDots];
 }
 
