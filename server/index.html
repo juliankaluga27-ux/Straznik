@@ -559,7 +559,7 @@
 
   function showGuardianLogin(canRegister) {
     main.innerHTML = '<div class="tabs2"><button id="toA">Admin</button><button class="primary">Opiekun</button><button id="toC">Dziecko</button></div>' +
-      '<div class="card"><h2>Logowanie opiekuna</h2><p class="muted">Kod urządzenia dostaniesz od admina (na iPadzie: Strażnik → Ten iPad). Do tego Twój własny kod opiekuna.</p>' +
+      '<div class="card"><h2>Logowanie opiekuna</h2><p class="muted">Kod urządzenia dostaniesz od admina (na iPadzie: Strażnik → Ten iPad). Do tego Twój kod opiekuna. Admin może tu wpisać swój kod admina, żeby zarządzać tym iPadem bez e-maila.</p>' +
       '<label class="row"><span>Kod urządzenia</span><input id="gcode" type="text" autocapitalize="characters" maxlength="9" placeholder="ABCD-2345"></label>' +
       '<label class="row"><span>Twój kod opiekuna</span><input id="gpin" type="password" inputmode="numeric" maxlength="8"></label>' +
       '<p class="err" id="gErr"></p><button class="primary" id="gBtn">Zaloguj</button></div>';
@@ -567,6 +567,7 @@
     function go() {
       call({ action: 'glogin', device: $('gcode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin: $('gpin').value }).then(function (r) {
         if (!r.ok) { $('gErr').textContent = r.error; return; }
+        if (r.role === 'admin') { S.deviceAdmin = true; openDevice(r.device); return; }
         guardianRefresh();
       });
     }
@@ -863,14 +864,16 @@
 
   function refresh() {
     return call({ action: 'get', device: S.device }).then(function (r) {
-      if (!r.ok) { if (r._status === 401) start(); else if (NATIVE) nativeLock(r.error); else { toast(r.error); showDevices(); } return; }
+      if (!r.ok) { if (r._status === 401) { if (S.deviceAdmin) { S.deviceAdmin = false; showAuth('guardian'); } else start(); } else if (NATIVE) nativeLock(r.error); else { toast(r.error); if (S.deviceAdmin) showAuth('guardian'); else showDevices(); } return; }
       S.data = norm(r);
       S.cfg = norm(JSON.parse(JSON.stringify(r.config || {})));
       S.rev = r.rev; S.newPins = {}; S.dirty = false;
       snowfall(S.cfg);
       $('savebar').classList.remove('show');
-      $('accountBtn').classList.toggle('hidden', NATIVE); $('refreshBtn').classList.remove('hidden');
-      $('status').textContent = NATIVE ? (S.data.adminMode ? 'Tryb admina' : 'Ten iPad') : (r.name || 'iPad') + ': ' + ago(r.seen ? r.now - r.seen : 0);
+      if (S.deviceAdmin) { $('accountBtn').classList.remove('hidden'); $('accountBtn').textContent = 'Wyloguj'; }
+      else { $('accountBtn').classList.toggle('hidden', NATIVE); $('accountBtn').textContent = 'Konto'; }
+      $('refreshBtn').classList.remove('hidden');
+      $('status').textContent = NATIVE ? (S.data.adminMode ? 'Tryb admina' : 'Ten iPad') : (r.name || 'iPad') + (S.deviceAdmin ? ' (admin)' : '') + ': ' + ago(r.seen ? r.now - r.seen : 0);
       render();
     });
   }
@@ -906,7 +909,7 @@
   $('saveBtn').onclick = save;
   $('discardBtn').onclick = refresh;
   $('refreshBtn').onclick = function () { if (S.screen === 'guardian') guardianRefresh(); else if (confirmLeave()) refresh(); };
-  $('accountBtn').onclick = showAccount;
+  $('accountBtn').onclick = function () { if (S.deviceAdmin) { call({ action: 'alogout' }).then(function () { S.deviceAdmin = false; start(); }); } else showAccount(); };
   $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
   var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['cydia', 'Cydia'], ['watch', 'Nadzór']];

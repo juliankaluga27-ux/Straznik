@@ -1,20 +1,17 @@
 {
-  "version": "1.11.0",
+  "version": "1.12.0",
   "date": "2026-12-20",
   "minPhp": "7.0",
   "changes": [
-    "Przytrzymanie ikony w trybie admina zmienia wymagany poziom",
-    "Nadzór: podgląd na żywo, lokalizacja, dźwięk, komunikat, alarmy, zdjęcia po błędnych kodach",
-    "Kalendarz tygodniowy i grupy aplikacji ze wspólnym limitem",
-    "Zadania za minuty (logowanie dziecka w panelu)"
+    "Admin może logować się w panelu kodem iPada (zakładka Opiekun), bez e-maila"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
     "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
-    "api.php": "0dddeadc7a5d63c7755f111c6222441415925d2f1dd281f1b15d8c332dd88a08",
+    "api.php": "7e36a3fec148ed5dbcbdf60db4c160a537b3be7ecd72566b9816d3333839c7bf",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "794ef1a9594d15ff0983a665bc8b51f0bc5084922c65c5a9a8e05317b720773f",
+    "index.html": "87e1811dfc9bf6315c5ab3f9f746d68c2dba473fbaadf63f8c7b7c329df01441",
     "lib.php": "b8cf734b9a9b5f4f2cc0ddf5f6dc81a492f965575648b8b5e29ca3ee95290cfe"
   }
 }

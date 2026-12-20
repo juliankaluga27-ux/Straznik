@@ -54,6 +54,17 @@ if ($action !== 'sync' && $action !== 'photo') {
     if ($xr !== 'Straznik') sz_fail(403, 'Niedozwolone zapytanie.');
 }
 
+// Sesja admina zalogowanego kodem iPada (sz_asession) – pełna kontrola, ale tylko nad tym jednym iPadem.
+function sz_admin_device(PDO $db, string $code, bool $lock = false) {
+    $t = (string)($_COOKIE['sz_asession'] ?? '');
+    if (!preg_match('/^[0-9a-f]{64}$/', $t)) return null;
+    $sql = 'SELECT d.* FROM sz_gsessions g JOIN sz_devices d ON d.id = g.device_id WHERE g.token_hash = ? AND g.pid = ? AND g.expires_at > ? AND d.code = ?';
+    if ($lock) $sql .= ' FOR UPDATE';
+    $st = $db->prepare($sql);
+    $st->execute([hash('sha256', $t), '__admin__', sz_now(), $code]);
+    return $st->fetch() ?: null;
+}
+
 function device_for_user(PDO $db, int $userId, string $code, bool $lock = false): array {
     $st = $db->prepare('SELECT * FROM sz_devices WHERE code = ? AND user_id = ?' . ($lock ? ' FOR UPDATE' : ''));
     $st->execute([$code, $userId]);
@@ -266,8 +277,9 @@ case 'rename_device': {
 }
 
 case 'get': {
-    $u = sz_require_user();
-    $d = device_for_user($db, (int)$u['id'], sz_device_code($req['device'] ?? ''));
+    $code = sz_device_code($req['device'] ?? '');
+    $d = sz_current_user() ? device_for_user($db, (int)sz_current_user()['id'], $code) : sz_admin_device($db, $code);
+    if (!$d) sz_fail(401, 'Zaloguj się.');
     sz_out(200, [
         'ok' => true,
         'rev' => (int)$d['rev'],
@@ -289,12 +301,13 @@ case 'get': {
 }
 
 case 'save': {
-    $u = sz_require_user();
     $code = sz_device_code($req['device'] ?? '');
     $cfg = $req['config'] ?? null;
     if (!is_array($cfg)) sz_fail(400, 'Brak ustawień.');
     $db->beginTransaction();
-    $d = device_for_user($db, (int)$u['id'], $code, true);
+    $cu = sz_current_user();
+    $d = $cu ? device_for_user($db, (int)$cu['id'], $code, true) : sz_admin_device($db, $code, true);
+    if (!$d) { $db->rollBack(); sz_fail(401, 'Zaloguj się.'); }
     if ((int)($req['baseRev'] ?? -1) !== (int)$d['rev']) {
         $db->rollBack();
         sz_fail(409, 'Ustawienia zmieniły się w międzyczasie (np. na iPadzie). Panel odświeży dane.');
@@ -319,6 +332,19 @@ case 'glogin': {
     $d = $st->fetch();
     $cfg = $d ? sz_migrate_people(sz_json_decode($d['config']) ?: []) : [];
     $pin = (string)($req['pin'] ?? '');
+    // Admin może zalogować się tu kodem admina (lub kodem trybu admina) do tego jednego iPada.
+    $adminPins = (array)($cfg['pins'] ?? []);
+    if ($d && sz_valid_pin($pin) && (
+            (!empty($adminPins['3']) && hash_equals((string)$adminPins['3'], sz_pin_hash($pin))) ||
+            (!empty($adminPins['mode']) && hash_equals((string)$adminPins['mode'], sz_pin_hash($pin))))) {
+        sz_clear_fails('glogin', $code);
+        $token = bin2hex(random_bytes(32));
+        $db->prepare('DELETE FROM sz_gsessions WHERE expires_at < ?')->execute([$now]);
+        $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], '__admin__', hash('sha256', $token), $now + SZ_SESSION_SHORT]);
+        $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+        header('Set-Cookie: sz_asession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
+        sz_out(200, ['ok' => true, 'role' => 'admin', 'device' => $code]);
+    }
     $gpid = null;
     if ($d && sz_valid_pin($pin)) {
         foreach ((array)($cfg['people'] ?? []) as $pid => $p) {
@@ -431,6 +457,14 @@ case 'ctaskdone': {
     $db->commit();
     sz_notify_requests($db, $d, $cfg);
     sz_out(200, ['ok' => true, 'msg' => $msg]);
+}
+
+case 'alogout': {
+    $t = (string)($_COOKIE['sz_asession'] ?? '');
+    if ($t !== '') $db->prepare('DELETE FROM sz_gsessions WHERE token_hash = ?')->execute([hash('sha256', $t)]);
+    $path = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
+    header('Set-Cookie: sz_asession=; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Path=' . $path . '; HttpOnly; SameSite=Strict', false);
+    sz_out(200, ['ok' => true]);
 }
 
 default:
