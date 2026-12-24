@@ -43,6 +43,7 @@ static NSString *gServerBase; // adres panelu (do wysyłania zdjęć), ustawiany
 
 @interface SBApplication : NSObject
 - (NSString *)bundleIdentifier;
+- (int)pid;
 - (NSArray *)tags;
 - (NSString *)displayName;
 @end
@@ -388,6 +389,23 @@ static NSInteger SZConfigBonus(NSString *group, NSString *key) {
     return SZInt(b[group][key], 0);
 }
 
+#pragma mark - Ustawienia: tylko Wi-Fi i Bluetooth bez kodu
+
+static int gPrefsLimited = -1; // -1 nieznane, 0 pełne, 1 tylko Wi-Fi i Bluetooth
+static void SZSetPrefsLimited(BOOL on) {
+    if (gPrefsLimited == (on ? 1 : 0)) return;
+    gPrefsLimited = on ? 1 : 0;
+    [@{ @"limited": @(on), @"at": [NSDate date] } writeToFile:SZ_PREFSMODE_PATH atomically:YES];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(SZ_PREFSMODE_NOTIFY), NULL, NULL, YES);
+}
+
+// Zamyka Ustawienia, żeby po wejściu bez kodu otworzyły się od strony głównej.
+static void SZKillPrefs(void) {
+    SBApplication *app = [[%c(SBApplicationController) sharedInstance] applicationWithBundleIdentifier:SZ_PREFS_BID];
+    int pid = [app respondsToSelector:@selector(pid)] ? [app pid] : 0;
+    if (pid > 0) kill(pid, SIGKILL);
+}
+
 #pragma mark - Sesje i blokady
 
 static NSInteger SZSessionLevel(NSString *bid, NSString *frontBid) {
@@ -403,6 +421,7 @@ static NSInteger SZSessionLevel(NSString *bid, NSString *frontBid) {
 
 static void SZSetSession(NSString *bid, NSInteger level, NSString *who) {
     if (!bid) return;
+    if ([bid isEqualToString:SZ_PREFS_BID]) SZSetPrefsLimited(NO); // kod wpisany = pełne Ustawienia
     NSMutableDictionary *s = [@{ @"level": @(level), @"last": @(CFAbsoluteTimeGetCurrent()) } mutableCopy];
     if (who) s[@"who"] = who;
     gSessions[bid] = s;
@@ -820,7 +839,14 @@ static void SZHideOverlay(void) {
             _title.text = @"Dodaj czas";
             _message.text = @"Wpisz kod osoby, która może dodać czas.";
         }
-        [self actionButton:@"Anuluj" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
+        if (_purpose == SZPurposeUnlock && [self.bid isEqualToString:SZ_PREFS_BID] && SZBool(gConfig[@"wifiFree"], YES)) {
+            CGFloat half = (w - 10) / 2;
+            [self actionButton:@"Anuluj" frame:CGRectMake(0, 10, half, 54) sel:@selector(cancelTapped:) tag:0];
+            [self actionButton:@"📶 Wi-Fi i Bluetooth" frame:CGRectMake(half + 10, 10, half, 54) sel:@selector(wifiOnlyTapped:) tag:0];
+            _message.text = [_message.text stringByAppendingString:@" Bez kodu otworzysz tylko Wi-Fi i Bluetooth."];
+        } else {
+            [self actionButton:@"Anuluj" frame:CGRectMake(0, 10, w, 54) sel:@selector(cancelTapped:) tag:0];
+        }
         [self nightNote];
     } else if (_state == SZStateBlocked) {
         [self becomeFirstResponder]; // easter egg: potrząśnięcie iPadem
@@ -1027,6 +1053,20 @@ static BOOL SZHasGuardians(void) {
     else if (t == 11) { [self submit]; return; }
     else if (_entry.length < 36) [_entry appendString:(t == 10 ? @"0" : [NSString stringWithFormat:@"%ld", (long)t + 1])]; // 36 = długość kodu głównego
     [self updateDots];
+}
+
+// Ustawienia bez kodu: tylko Wi-Fi i Bluetooth (pozostałe części zasłonięte w aplikacji Ustawienia).
+- (void)wifiOnlyTapped:(id)sender {
+    NSString *bid = self.bid;
+    BOOL wasFull = gPrefsLimited != 1;
+    SZSetSession(bid, _required, nil);
+    SZSetPrefsLimited(YES);
+    if (wasFull && self.launchMode) {
+        SZKillPrefs(); // otworzy się od strony głównej
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self finishSuccess]; });
+        return;
+    }
+    [self finishSuccess];
 }
 
 - (void)finishSuccess {
@@ -1679,6 +1719,7 @@ static void SZWriteState(void) {
 
 static void SZSetAdminMode(BOOL on) {
     gAdminMode = on;
+    if (on) SZSetPrefsLimited(NO);
     if (on) SZHideOverlay();
     SZShowBanner(on);
     if (!on) [gSessions removeAllObjects];
@@ -2814,6 +2855,7 @@ static void SZReload(CFNotificationCenterRef c, void *o, CFStringRef n, const vo
 static void SZNormalLaunch(NSString *bid, void (^go)(void)) {
     NSInteger req = SZRequiredLevel(bid);
     NSInteger sess = SZSessionLevel(bid, nil);
+    if (req == 0 && [bid isEqualToString:SZ_PREFS_BID]) SZSetPrefsLimited(NO);
     if (req > 0 && sess < req) {
         SZPresent(^(SZPadController *pad) { [pad showUnlockFor:bid level:req launch:YES success:go]; });
         return;
@@ -3197,9 +3239,152 @@ static void SZHandleUnlock(id webView, NSURL *u) {
 
 %end // group Safari
 
+#pragma mark - Aplikacja Ustawienia: tryb „tylko Wi-Fi i Bluetooth”
+
+@interface PSSpecifier : NSObject
+- (NSString *)identifier;
+@end
+@interface PSViewController : UIViewController
+- (PSSpecifier *)specifier;
+@end
+
+static BOOL gPrefsLim;
+static NSDate *gPrefsLimAt;
+static NSHashTable *gBlockedVCs;
+
+static BOOL SZPrefsLimitedNow(void) {
+    NSDate *m = [[NSFileManager defaultManager] attributesOfItemAtPath:SZ_PREFSMODE_PATH error:NULL].fileModificationDate;
+    if (!m) return NO;
+    if (![m isEqual:gPrefsLimAt]) {
+        gPrefsLimAt = m;
+        gPrefsLim = SZBool([NSDictionary dictionaryWithContentsOfFile:SZ_PREFSMODE_PATH][@"limited"], NO);
+    }
+    return gPrefsLim;
+}
+
+static BOOL SZIsPrefsRoot(UIViewController *vc) {
+    return [NSStringFromClass([vc class]) hasSuffix:@"PrefsListController"];
+}
+
+static BOOL SZWifiBtName(NSString *s) {
+    s = [s lowercaseString];
+    for (NSString *k in @[@"wifi", @"wi-fi", @"bluetooth", @"airport", @"wlan"]) if ([s rangeOfString:k].location != NSNotFound) return YES;
+    return NO;
+}
+
+// Ekran z Wi-Fi albo Bluetooth (sam albo głębiej w ich gałęzi, także okna z hasłem sieci).
+static BOOL SZPaneAllowed(UIViewController *vc) {
+    for (UIViewController *c = vc; c; c = c.presentingViewController) {
+        NSArray *stack = c.navigationController ? c.navigationController.viewControllers : @[c];
+        for (UIViewController *x in stack) {
+            if (SZIsPrefsRoot(x)) continue;
+            if (SZWifiBtName(NSStringFromClass([x class]))) return YES;
+            if ([x respondsToSelector:@selector(specifier)]) {
+                PSSpecifier *sp = [(PSViewController *)x specifier];
+                if ([sp respondsToSelector:@selector(identifier)] && SZWifiBtName([sp identifier])) return YES;
+            }
+        }
+        if (c.navigationController.presentingViewController) c = c.navigationController;
+    }
+    return NO;
+}
+
+#define SZ_COVER_TAG 0x5a5a01
+
+@interface SZPrefsCover : UIView
+@property (weak) UIViewController *owner;
+@end
+@implementation SZPrefsCover
+- (void)back:(id)s {
+    UINavigationController *n = self.owner.navigationController;
+    if (n.viewControllers.count > 1 && n.topViewController == self.owner) [n popViewControllerAnimated:YES];
+    else if (self.owner.presentingViewController) [self.owner dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+static void SZCover(UIViewController *vc, BOOL on) {
+    if (![vc isViewLoaded]) return;
+    UIView *v = vc.view;
+    UIView *old = [v viewWithTag:SZ_COVER_TAG];
+    UIScrollView *sv = [v isKindOfClass:[UIScrollView class]] ? (UIScrollView *)v : nil;
+    if (!on) {
+        if (old) { [old removeFromSuperview]; sv.scrollEnabled = YES; }
+        [gBlockedVCs removeObject:vc];
+        return;
+    }
+    if (!gBlockedVCs) gBlockedVCs = [NSHashTable weakObjectsHashTable];
+    [gBlockedVCs addObject:vc];
+    CGRect f = v.bounds;
+    if (sv) { sv.scrollEnabled = NO; f.origin.y = sv.contentOffset.y; }
+    if (old) { old.frame = f; [v bringSubviewToFront:old]; return; }
+    SZPrefsCover *c = [[SZPrefsCover alloc] initWithFrame:f];
+    c.owner = vc;
+    c.tag = SZ_COVER_TAG;
+    c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    c.backgroundColor = [UIColor colorWithRed:0.07 green:0.12 blue:0.23 alpha:1];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(20, f.size.height / 2 - 120, f.size.width - 40, 170)];
+    l.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    l.numberOfLines = 0;
+    l.textAlignment = NSTextAlignmentCenter;
+    l.textColor = [UIColor whiteColor];
+    l.font = [UIFont systemFontOfSize:19];
+    l.text = @"🔒\n\nTa część Ustawień wymaga kodu.\nBez kodu możesz zmieniać tylko Wi-Fi i Bluetooth.";
+    [c addSubview:l];
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = CGRectMake(f.size.width / 2 - 90, f.size.height / 2 + 60, 180, 48);
+    b.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [b setTitle:@"Wróć" forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:19];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
+    b.layer.cornerRadius = 12;
+    [b addTarget:c action:@selector(back:) forControlEvents:UIControlEventTouchUpInside];
+    [c addSubview:b];
+    [v addSubview:c];
+}
+
+static void SZPrefsCheck(UIViewController *vc) {
+    if (![vc isKindOfClass:%c(PSViewController)] || SZIsPrefsRoot(vc)) return;
+    SZCover(vc, SZPrefsLimitedNow() && !SZPaneAllowed(vc));
+}
+
+// Sprawdza widoczne ekrany (po powrocie do aplikacji albo po zmianie trybu).
+static void SZPrefsWalk(UIViewController *vc) {
+    if (!vc) return;
+    if ([vc isKindOfClass:[UINavigationController class]]) SZPrefsWalk([(UINavigationController *)vc topViewController]);
+    else if ([vc isKindOfClass:[UISplitViewController class]]) for (UIViewController *c in [(UISplitViewController *)vc viewControllers]) SZPrefsWalk(c);
+    else SZPrefsCheck(vc);
+    for (UIViewController *c in vc.childViewControllers) if (![vc isKindOfClass:[UINavigationController class]]) SZPrefsWalk(c);
+    if (vc.presentedViewController) SZPrefsWalk(vc.presentedViewController);
+}
+static void SZPrefsRecheck(void) {
+    gPrefsLimAt = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) SZPrefsWalk(w.rootViewController);
+    if (!SZPrefsLimitedNow()) for (UIViewController *vc in [gBlockedVCs allObjects]) SZCover(vc, NO);
+}
+static void SZPrefsModeChanged(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef info) {
+    dispatch_async(dispatch_get_main_queue(), ^{ SZPrefsRecheck(); });
+}
+
+%group Prefs
+
+%hook PSViewController
+- (void)viewWillAppear:(BOOL)animated { %orig; SZPrefsCheck(self); }
+- (void)viewDidLayoutSubviews { %orig; if ([self.view viewWithTag:SZ_COVER_TAG]) SZPrefsCheck(self); }
+%end
+
+%end // group Prefs
+
 %ctor {
     if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) {
         %init(Safari);
+        return;
+    }
+    if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:SZ_PREFS_BID]) {
+        %init(Prefs);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+            (CFNotificationCallback)SZPrefsModeChanged, CFSTR(SZ_PREFSMODE_NOTIFY), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { SZPrefsRecheck(); }];
         return;
     }
     gSessions = [NSMutableDictionary dictionary];

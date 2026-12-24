@@ -1,9 +1,9 @@
 {
-  "version": "1.15.0",
-  "date": "2026-12-20",
+  "version": "1.16.0",
+  "date": "2026-12-24",
   "minPhp": "7.0",
   "changes": [
-    "Jeden iPad w maksymalnie 5 kontach e-mail (właściciel + 4)"
+    "Ustawienia bez kodu: tylko Wi-Fi i Bluetooth"
   ],
   "files": {
     ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
@@ -11,7 +11,7 @@
     "api.php": "f9ca3d388ee38b9b2b8045c3930080c29a694f9ee9abc4410b5367aa7290a756",
     "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
     "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "d1216771b9d9b3ae7db1500ef352553304732d5fb1007a6125ad8db09f127e24",
+    "index.html": "61acdf433d2d6c0a8d56dd41b11c8ad6456b5b0ac4bd12c7c6e8b71ca6f1a4e9",
     "lib.php": "264b91e03156107b3107747aa76b12fa0cd122ad081f30863403cd3bafc9edb2"
   }
 }

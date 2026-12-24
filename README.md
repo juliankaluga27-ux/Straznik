@@ -77,6 +77,12 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Wi-Fi i Bluetooth bez kodu (od 1.16.0)
+
+Gdy aplikacja **Ustawienia** wymaga kodu, na ekranie z kodem jest przycisk **📶 Wi-Fi i Bluetooth**. Otwiera Ustawienia bez kodu, ale działają w nich tylko Wi-Fi (wybór sieci, hasło) i Bluetooth. Każda inna część Ustawień jest zasłonięta napisem „🔒 Ta część Ustawień wymaga kodu” z przyciskiem Wróć. Po wpisaniu kodu (albo w trybie admina) Ustawienia działają w całości. Przycisk wyłączysz w panelu: Ogólne → Ustawienia bez kodu.
+
+Uwaga: na stronie głównej Ustawień działają przełączniki, które są tam od razu (np. tryb samolotowy) – tak samo jak w Centrum sterowania.
+
 ## Jeden iPad w kilku kontach (od 1.15.0)
 
 iPad może być połączony z maksymalnie **5 kontami e-mail** (np. mama, tata, babcia). Pierwsze konto, które doda iPada, jest **właścicielem**. Kolejna osoba loguje się swoim e-mailem i w „Moje iPady” → **Dodaj iPada** wpisuje kod urządzenia i kod admina – iPad pojawia się na jej liście obok jej własnych iPadów.

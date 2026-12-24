@@ -158,8 +158,12 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.15.0"
+#define SZ_VERSION            @"1.16.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
+// Ustawienia otwarte bez kodu: tylko Wi-Fi i Bluetooth (zapisuje SpringBoard, czyta aplikacja Ustawienia).
+#define SZ_PREFSMODE_PATH     @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.prefsmode.plist"
+#define SZ_PREFSMODE_NOTIFY   "pl.juliankaluga.straznik/prefsmode"
+#define SZ_PREFS_BID          @"com.apple.Preferences"
 #define SZ_REMOTE_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote.plist"
 #define SZ_REMOTE_STATUS_PATH @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.remote-status.plist"
 #define SZ_DEFAULT_SERVER     @"https://multiplicatingkid.pl/guarder"
