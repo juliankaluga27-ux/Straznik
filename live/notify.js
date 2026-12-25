@@ -172,7 +172,7 @@ async function alarmFile() {
     let t = '';
     if (p.ntfy) t += 'ntfy=' + cfg.ntfy + '/' + p.ntfy + '\n';
     if (token) t += 'tg_url=' + cfg.tgApi + '/bot' + token + '/sendMessage\ntg_chat=' + p.tg_chat + '\n';
-    fs.writeFileSync(cfg.alarmFile, t, { mode: 0o600 });
+    fs.writeFileSync(cfg.alarmFile, t, { mode: 0o640 });
   } catch (e) { fail('plik alarmu', e); }
 }
 async function clean() {

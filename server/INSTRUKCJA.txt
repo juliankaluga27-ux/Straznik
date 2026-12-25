@@ -52,6 +52,11 @@ A. Instalacja (raz)
  i nie rusza innych stron. Na czystym serwerze (Ubuntu 24.04 lub Debian 12) instaluje wszystko:
  nginx, HTTPS, PHP i bazę.
 
+ Bez sudo: na serwerze z Dockerem możesz uruchomić to samo bez słowa „sudo” (robi to też Claude
+ na serwerze, więc nie musisz otwierać terminala). Wszystko trafia wtedy do folderu ~/guarder,
+ kopie do ~/guarder/var/backups/guarder, a skrypty do ~/guarder/opt/guarder/deploy (backup.sh, restore.sh).
+ Pomijane są fail2ban i ustawienia zapory; panel nadal sam blokuje po kilku złych kodach.
+
 B. Aktualizacja usługi
  Panel aktualizuje się sam, ale usługa „na żywo” nie. Gdy opis nowej wersji o tym mówi, wklej:
       cd ~/straznik-instalator && git pull && sudo bash deploy/install.sh

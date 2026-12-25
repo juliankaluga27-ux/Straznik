@@ -1,14 +1,17 @@
 # shellcheck shell=bash
 # Wspólne funkcje skryptów Strażnika. Ustawienia: /etc/guarder/guarder.env (tworzy je install.sh).
-# GUARDER_KORZEN: tylko do testów (inny folder zamiast /).
+# Bez sudo wszystko leży w folderze domowym (~/guarder), a zamiast systemd działa crontab użytkownika.
+# GUARDER_KORZEN: inny folder zamiast / (testy).
+ROOT=1; [ "$(id -u)" = 0 ] || { ROOT=0; GUARDER_KORZEN=${GUARDER_KORZEN:-$HOME/guarder}; }
+export ROOT
 ETC=${GUARDER_KORZEN:-}/etc/guarder
 export LIB=${GUARDER_KORZEN:-}/var/lib/guarder
-export LOCK=/run/guarder.lock
+export RUN=${GUARDER_KORZEN:-}/run
+export LOCK=$RUN/guarder.lock
 
 blad() { echo "BŁĄD: $*" >&2; exit 1; }
 # Odczyt KLUCZ=WARTOŚĆ dosłownie – plik nigdy nie jest wykonywany.
 wartosc() { [ -f "$1" ] || return 0; sed -n "s/^$2=//p" "$1" | head -n1; }
-[ "$(id -u)" = 0 ] || blad "Uruchom przez sudo."
 
 wczytaj() {
   [ -f "$ETC/guarder.env" ] && [ -f "$ETC/live.env" ] || blad "Najpierw uruchom deploy/install.sh."
@@ -19,8 +22,9 @@ wczytaj() {
   KOPIE=$(wartosc "$ETC/guarder.env" KOPIE)
   BASE_URL=$(wartosc "$ETC/live.env" BASE_URL)
   DB_NAME=$(wartosc "$ETC/live.env" DB_NAME)
+  [ "$ROOT" = 1 ] || [ "$TRYB" = docker ] || blad "Uruchom przez sudo."
   export TRYB PANEL WEB DB KOPIE BASE_URL DB_NAME
-  # Skrypty kasują stare kopie jako root – folder musi być tym, którego się spodziewamy.
+  # Skrypty kasują stare kopie – folder musi być tym, którego się spodziewamy.
   [[ "$KOPIE" == /*/guarder ]] || blad "Nieprawidłowy folder kopii w $ETC/guarder.env."
   [ -n "$DB_NAME" ] && [ -d "$PANEL" ] || blad "Niepełne ustawienia w $ETC."
 }

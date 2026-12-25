@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Strażnik – instalacja na VPS (Ubuntu 24.04+, Debian 12+). Uruchom:  sudo bash deploy/install.sh
+# Bez sudo (bash deploy/install.sh) działa tylko na serwerze z Dockerem, gdy to konto może go używać i pisać w folderze panelu:
+# wszystko trafia do ~/guarder, a kopie i pilnowanie uruchamia crontab. Pomija wtedy fail2ban, zaporę i instalację programów.
 # Można uruchamiać wielokrotnie: dokłada tylko to, czego brakuje, i aktualizuje usługę „na żywo”.
 # Sam rozpoznaje serwer:
 #   docker – panel działa już w kontenerze za Caddy (jak na multiplicatingkid.pl): dokłada jeden kontener, nic nie zastępuje,
@@ -74,6 +76,7 @@ if [ "$TRYB" = docker ]; then
   info "Panel działa w Dockerze: $WEB (pliki: $PANEL), baza: $DB, HTTPS: $CADDY."
   info "Dołożę tylko kontener guarder-live. Inne strony i programy na tym serwerze zostają bez zmian."
 else
+  [ "$ROOT" = 1 ] || blad "Na serwerze bez Dockera uruchom przez sudo."
   info "Czysty serwer: zainstaluję nginx, PHP, MariaDB i usługę na żywo."
   zajete=$(ss -tlnpH '( sport = :80 or sport = :443 )' 2>/dev/null | grep -v nginx || true)
   [ -z "$zajete" ] || blad "Porty 80/443 zajmuje inny program. Nie ruszam go: $zajete"
@@ -91,9 +94,15 @@ if [ -n "$NTFY" ]; then
   [ "$TRYB" = docker ] || blad "Własny ntfy instaluję tylko na serwerze z Dockerem. Bez tej opcji użyty będzie darmowy ntfy.sh."
   [[ "$NTFY" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || blad "Podaj samą domenę, np. --ntfy=ntfy.twoja-domena.pl"
 fi
+if [ "$ROOT" = 0 ]; then
+  info "Tryb bez administratora: pliki w $GUARDER_KORZEN, bez zmian w systemie."
+  for f in "$FOLDER" "$PLIK_CADDY" "$(dirname "$PLIK_CADDY")"; do [ -w "$f" ] || blad "To konto nie może zmieniać $f – uruchom przez sudo."; done
+  for p in curl rsync gzip flock crontab; do command -v "$p" >/dev/null || blad "Brakuje programu $p – uruchom przez sudo."; done
+fi
 pytanie "Zaczynamy?" t || blad "Przerwano. Nic nie zmieniono."
 
 # ---------------------------------------------------------------- pakiety, foldery
+if [ "$ROOT" = 1 ]; then
 krok "Programy"
 export DEBIAN_FRONTEND=noninteractive
 pakiety=(curl rsync gzip util-linux fail2ban unattended-upgrades)
@@ -109,8 +118,13 @@ fi
 
 install -d -m 750 -o 33 -g 33 "$LIB" "$LIB/media" "$LIB/log"
 install -d -m 750 -o 0 -g 33 "$ETC"
+else
+  install -d -m 700 "$GUARDER_KORZEN" "$ETC" "$RUN"; mkdir -p "$LIB/media"
+  # Panel (konto 33 w kontenerze) zapisuje, a to konto czyta do kopii zapasowej. Dotyczy tylko nowego folderu Strażnika.
+  docker run --rm --network none -u 0 -v "$LIB:/d" --entrypoint sh "$(docker inspect "$WEB" -f '{{.Config.Image}}')" -c "chown 33:$(id -g) /d /d/media && chmod 2770 /d /d/media"
+fi
 install -d -m 700 "$KOPIE" "$KOPIE/pliki"
-[ -f "$LIB/log/logowania.log" ] || install -m 640 -o 33 -g 33 /dev/null "$LIB/log/logowania.log"
+[ "$ROOT" = 0 ] || [ -f "$LIB/log/logowania.log" ] || install -m 640 -o 33 -g 33 /dev/null "$LIB/log/logowania.log"
 
 # ---------------------------------------------------------------- panel na czystym serwerze
 if [ "$TRYB" = system ]; then
@@ -135,7 +149,8 @@ php_run() { if [ "$TRYB" = docker ]; then docker exec -i -u 0 "$WEB" php -- "$@"
 if [ "$TRYB" = docker ]; then
   CFG=$(docker inspect "$WEB" -f '{{range .Mounts}}{{println .Source .Destination}}{{end}}' | awk -v s="$(dirname "$PANEL")" '$1==s{print $2}')/guarder/config.php; LIVE_URL=http://guarder-live:8091
 else CFG="$PANEL/config.php"; LIVE_URL=http://127.0.0.1:8091; fi
-ust=("base_url=$ADRES" "live_url=$LIVE_URL" "media_dir=$LIB/media" "auth_log=$LIB/log/logowania.log")
+ust=("base_url=$ADRES" "live_url=$LIVE_URL" "media_dir=$LIB/media")
+[ "$ROOT" = 1 ] && ust+=("auth_log=$LIB/log/logowania.log") # czyta go fail2ban
 [ -n "$NTFY" ] && ust+=("ntfy_server=https://$NTFY")
 [ -f "$PANEL/config.php" ] || blad "Brak $PANEL/config.php."
 zmiany=$(php_run "$CFG" --sprawdz=1 "${ust[@]}"); info "$zmiany"
@@ -144,7 +159,9 @@ if [[ "$zmiany" == Dopisz* ]]; then
   kopia_pliku "$PANEL/config.php"
 fi
 t=$(mktemp); chmod 600 "$t"; php_run "$CFG" "${ust[@]}" > "$t"
-install -m 640 -o 0 -g 33 "$t" "$ETC/live.env"; unlink "$t"
+if [ "$ROOT" = 1 ]; then install -m 640 -o 0 -g 33 "$t" "$ETC/live.env"
+else install -m 644 "$t" "$ETC/live.env"; fi # czyta go konto 33 w kontenerze; folder nadrzędny ma prawa 700
+unlink "$t"
 printf 'TRYB=%s\nPANEL=%s\nWEB=%s\nDB=%s\nFPM=%s\nKOPIE=%s\nNTFY=%s\n' "$TRYB" "$PANEL" "$WEB" "$DB" "$FPM" "$KOPIE" "$NTFY" > "$ETC/guarder.env"; chmod 640 "$ETC/guarder.env"
 info "Zapisano $ETC/live.env (tylko dla serwera)."
 
@@ -156,6 +173,7 @@ install -m 755 "$tu"/*.sh "$CEL/deploy/"
 if [ "$TRYB" = docker ]; then
   usl_ntfy=""
   if [ -n "$NTFY" ]; then
+    [ "$ROOT" = 1 ] || blad "Własny ntfy wymaga uruchomienia przez sudo."
     install -d -m 750 -o 33 -g 33 "$LIB/ntfy"
     usl_ntfy="  guarder-ntfy:
     image: binwiederhier/ntfy
@@ -288,6 +306,16 @@ fi
 
 # ---------------------------------------------------------------- kopie i strażnik serwera
 krok "Codzienne kopie i strażnik serwera"
+if [ "$ROOT" = 0 ]; then
+  t=$(mktemp); stary=$(mktemp); crontab -l > "$stary" 2>/dev/null || true
+  { grep -vF "# $ZNAK" "$stary" || true
+    echo "40 2 * * * $CEL/deploy/backup.sh >> $GUARDER_KORZEN/kopie.log 2>&1 # $ZNAK"
+    echo "*/5 * * * * $CEL/deploy/watchdog.sh >/dev/null 2>&1 # $ZNAK"; } > "$t"
+  if ! cmp -s "$t" "$stary"; then
+    install -m 600 "$stary" "$KOPIE/pliki/crontab_$(date +%F_%H%M%S)"; crontab "$t"; info "Dopisano dwa zadania do crontab (reszta bez zmian)."
+  fi
+  unlink "$t"; unlink "$stary"
+else
 zegar() { # nazwa, opis, polecenie, kiedy
   zapisz "/etc/systemd/system/$1.service" 644 <<U || true
 # $ZNAK
@@ -360,6 +388,7 @@ else
 fi
 
 # ---------------------------------------------------------------- sprawdzenie
+fi
 krok "Sprawdzam, czy działa"
 port=443; [[ "$ADRES" == http://* ]] && port=80
 sprawdz() { curl -fsS -m 10 --resolve "$DOMENA:$port:127.0.0.1" "$@" 2>/dev/null | grep -c '"ok":true' >/dev/null; }

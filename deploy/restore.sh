@@ -24,7 +24,11 @@ if [ "${2:-}" != --tak ]; then read -rp "Wpisz TAK, żeby kontynuować: " odp </
 "$tu/backup.sh"
 exec 9>"$LOCK"; flock -w 600 9 || blad "Trwa inna kopia."
 zcat "$KOPIE/$ktora/baza.sql.gz" | baza mariadb "$DB_NAME"
-[ -d "$KOPIE/$ktora/media" ] && rsync -a "$KOPIE/$ktora/media/" "$LIB/media/"
+if [ -d "$KOPIE/$ktora/media" ]; then
+  # Bez sudo pliki zapisuje konto panelu w kontenerze, żeby potem mogło je czytać.
+  if [ "$ROOT" = 1 ]; then rsync -a "$KOPIE/$ktora/media/" "$LIB/media/"
+  else tar -C "$KOPIE/$ktora/media" -cf - . | docker exec -i -u 33 "$WEB" tar --no-same-owner -C "$LIB/media" -xf -; fi
+fi
 # Ustawienia w panelu muszą być „nowsze” niż na iPadzie, inaczej iPad nadpisałby przywrócone dane swoimi.
 baza mariadb "$DB_NAME" -e "UPDATE sz_devices SET rev = rev + 100000, config = JSON_SET(config, '\$.rev', rev) WHERE config IS NOT NULL; DELETE FROM sz_events; DELETE FROM sz_deliveries" </dev/null
 echo "Gotowe. Przywrócono stan z $ktora. iPad pobierze go przy najbliższym połączeniu."

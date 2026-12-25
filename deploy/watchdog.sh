@@ -4,7 +4,7 @@ set -uo pipefail
 # shellcheck source=deploy/wspolne.sh
 . "$(dirname "$(readlink -f "$0")")/wspolne.sh"
 wczytaj
-mkdir -p /run/guarder-watchdog && cd /run/guarder-watchdog || exit 1   # pliki panel.alarm i live.alarm = „alarm już wysłany”
+mkdir -p "$RUN/guarder-watchdog" && cd "$RUN/guarder-watchdog" || exit 1   # pliki panel.alarm i live.alarm = „alarm już wysłany”
 host=$(printf '%s' "$BASE_URL" | sed -E 's#^https?://([^/:]+).*#\1#'); port=443
 [[ "$BASE_URL" == http://* ]] && port=80
 # Pytamy ten serwer bezpośrednio (127.0.0.1), żeby awaria DNS nie wyglądała jak awaria panelu.
