@@ -80,6 +80,11 @@
   .cmd-new { color:var(--muted); } .cmd-running, .cmd-wait { color:#1971c2; font-weight:700; } .cmd-done { color:#2b8a3e; } .cmd-error, .cmd-expired, .cmd-rej { color:var(--bad); }
   pre.log { white-space:pre-wrap; font-size:12px; max-height:260px; overflow:auto; background:rgba(127,127,127,.12); padding:8px; border-radius:8px; }
   .cbtns { display:flex; flex-wrap:wrap; gap:8px; }
+  .chat { max-height:340px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:8px; margin:6px 0 8px; background:rgba(127,127,127,.08); border-radius:12px; }
+  .bubble { max-width:80%; padding:8px 12px; border-radius:14px; overflow-wrap:anywhere; }
+  .bubble small { display:block; font-size:11px; opacity:.7; margin-bottom:2px; }
+  .bubble.mine { align-self:flex-end; background:var(--acc); color:#fff; }
+  .bubble.theirs { align-self:flex-start; background:rgba(127,127,127,.2); }
   .sched { overflow-x:auto; margin:8px 0; }
   .sched table { border-collapse:collapse; font-size:10px; }
   .sched th { font-weight:400; color:var(--muted); padding:1px 2px; }
@@ -626,8 +631,9 @@
       return '<div class="pkg"><span><b>' + esc(t.title) + '</b><small>+' + fmt(t.minutes) + '</small></span>' +
         (t.status === '' ? '<button class="primary" data-done="' + esc(t.id) + '">' + st[1] + '</button>' : '<span class="cmd-' + st[0] + '">' + st[1] + '</span>') + '</div>';
     }).join('');
-    h += '</div><p><button id="cLogout">Wyloguj</button></p>';
+    h += '</div><div class="card"><h2>💬 Czat z rodzicami</h2>' + chatHtml('cm') + '</div><p><button id="cLogout">Wyloguj</button></p>';
     main.innerHTML = h;
+    bindChat('cm', { as: 'child', kid: function () { return ''; } });
     Array.prototype.forEach.call(main.querySelectorAll('[data-done]'), function (b) {
       b.onclick = function () {
         b.disabled = true;
@@ -858,8 +864,14 @@
           (r.bid ? ' · ' + esc(appName2(apps, r.bid)) : '') + '<div class="muted">' + new Date(int(r.at, 0) * 1000).toLocaleString('pl-PL') + (r.note ? ' · „' + esc(r.note) + '”' : '') + '</div></div>';
       }).join('') + '</div>';
     }
+    if (perms.canMessage) h += msgCardHtml(people(cfg, 1), 'gm', true);
     h += '<div class="card"><button id="gOut">' + (NATIVE ? 'Zablokuj' : 'Wyloguj') + '</button></div>';
     main.innerHTML = h;
+    if (perms.canMessage) bindChat('gm', {
+      as: 'guardian',
+      kid: function () { var k = people(cfg, 1); return $('gmKid') ? $('gmKid').value : (k[0] ? k[0].id : ''); },
+      notice: function (kind, t) { call({ action: 'gmessage', kind: kind, text: t }).then(function (r) { toast(r.ok ? r.msg : r.error); }); }
+    }); else stopChat();
 
     function act(body, okMsg) {
       call(body).then(function (r) { toast(r.ok ? (r.msg || okMsg) : r.error); if (r.ok) guardianRefresh(); });
@@ -957,7 +969,7 @@
   $('accountBtn').onclick = function () { if (S.deviceAdmin) { call({ action: 'alogout' }).then(function () { S.deviceAdmin = false; start(); }); } else showAccount(); };
   $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
-  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['cydia', 'Cydia'], ['watch', 'Nadzór']];
+  var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['msgs', 'Wiadomości'], ['cydia', 'Cydia'], ['watch', 'Nadzór']];
   if (NATIVE) TABS.push(['ipad', 'Ten iPad']);
   function render() {
     main.innerHTML = '<nav id="tabs"></nav><div id="view"></div>';
@@ -969,7 +981,7 @@
       b.onclick = function () { S.tab = b.getAttribute('data-tab'); render(); };
     });
     $('backBtn').onclick = NATIVE ? function () { if (confirmLeave()) call({ action: 'lock' }).then(function () { S.dirty = false; nativeLock(); }); } : showDevices;
-    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia, watch: viewWatch })[S.tab]($('view'));
+    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia, watch: viewWatch, msgs: viewMsgs })[S.tab]($('view'));
   }
 
   function bind(root) {
@@ -1448,6 +1460,7 @@
       '<label class="row"><span>Może odblokować poza godzinami</span><input type="checkbox" data-kind="bool" data-path="levels|2|canHours"></label>' +
       '<label class="row"><span>Może wysyłać prośby do admina</span><input type="checkbox" data-kind="bool" data-def="1" data-path="levels|2|canRequest"></label>' +
       '<label class="row"><span>Może odejmować czas (−5 min) i blokować dziecko na dziś</span><input type="checkbox" data-kind="bool" data-def="1" data-path="levels|2|canReduce"></label>' +
+      '<label class="row"><span>Może wysyłać wiadomości i pisać na czacie z dzieckiem</span><input type="checkbox" data-kind="bool" data-def="1" data-path="levels|2|canMessage"></label>' +
       '<h3>Własny limit opiekuna (gdy sam korzysta z aplikacji)</h3>' + limitsHtml('levels|2') +
       '<p class="muted">Opiekun loguje się swoim kodem w aplikacji Strażnik na iPadzie albo tutaj (kod urządzenia + kod opiekuna). Widzi tylko to, na co mu pozwolisz.</p></div>' +
       '<p class="muted">3 · Admin ma zawsze wszystkie uprawnienia i nie ma limitów.</p>';
@@ -1603,7 +1616,7 @@
 
   // ---------- Cydia: zdalne instalowanie i aktualizacje ----------
   var PROTECTED = ['pl.juliankaluga.straznik', 'cydia', 'cydia-lproj', 'mobilesubstrate', 'com.saurik.substrate.safemode', 'apt7', 'apt7-lib', 'apt7-key', 'dpkg', 'firmware', 'base', 'bash', 'coreutils', 'coreutils-bin', 'uikittools', 'preferenceloader', 'darwintools', 'system-cmds', 'shell-cmds', 'openssl', 'gnupg'];
-  var CMD_NAMES = { update: 'Odśwież źródła', upgrade: 'Aktualizuj wszystko', upgrade_self: 'Aktualizuj Strażnika', install: 'Zainstaluj', remove: 'Usuń', search: 'Szukaj', respring: 'Restart SpringBoardu', reboot: 'Restart iPada', uicache: 'Odśwież ikony', auto: 'Autoaktualizacja Strażnika', sound: 'Dźwięk „Znajdź iPad”', message: 'Komunikat na ekranie' };
+  var CMD_NAMES = { update: 'Odśwież źródła', upgrade: 'Aktualizuj wszystko', upgrade_self: 'Aktualizuj Strażnika', install: 'Zainstaluj', remove: 'Usuń', search: 'Szukaj', respring: 'Restart SpringBoardu', reboot: 'Restart iPada', uicache: 'Odśwież ikony', auto: 'Autoaktualizacja Strażnika', sound: 'Dźwięk „Znajdź iPad”', message: 'Komunikat na cały ekran', notice: 'Komunikat (pasek)' };
   function sendCommand(action, extra, msg) {
     var cid = 'c' + Date.now().toString(36);
     var c = { action: action, at: Math.floor(Date.now() / 1000), by: 'admin' };
@@ -1619,6 +1632,87 @@
     return t;
   }
   function when(sec) { return sec ? new Date(sec * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
+  // ---------- Wiadomości do dziecka i czat ----------
+  // Komunikat: „notice” – pasek u góry (tylko pokaż), „message” – cały ekran, OK po 5 s.
+  function msgCardHtml(kids, p, canNotice) {
+    var sel = kids.length > 1 ? '<label class="row"><span>Dziecko</span><select id="' + p + 'Kid">' +
+      kids.map(function (k) { return '<option value="' + esc(k.id) + '">' + esc(k.p.name) + '</option>'; }).join('') + '</select></label>' : '';
+    var h = '<div class="card"><h2>💬 Wiadomości do dziecka</h2>' + sel;
+    if (canNotice) h += '<textarea id="' + p + 'Txt" rows="2" maxlength="200" style="width:100%" placeholder="np. Za 10 minut kolacja!"></textarea>' +
+      '<div class="cbtns" style="margin:8px 0"><button id="' + p + 'Notice">📢 Tylko pokaż</button><button class="primary" id="' + p + 'Full">🖥 Na cały ekran (OK po 5 s)</button></div>' +
+      '<p class="muted">„Tylko pokaż” to pasek u góry ekranu iPada, czytany na głos. „Na cały ekran” zasłania iPada dużym napisem – OK da się kliknąć po 5 sekundach. Dotrze przy najbliższej synchronizacji iPada.</p>';
+    if (NATIVE) return h + '<p class="muted">Czat z dzieckiem jest w panelu internetowym (multiplicatingkid.pl/guarder).</p></div>';
+    return h + (kids.length ? chatHtml(p) : '<p class="muted">Najpierw dodaj dziecko.</p>') + '</div>';
+  }
+  function chatHtml(p) {
+    return '<h3>Czat</h3><div class="chat" id="' + p + 'Chat"><p class="muted">Ładowanie…</p></div>' +
+      '<div class="row" style="gap:6px"><input type="text" id="' + p + 'In" maxlength="500" placeholder="Napisz wiadomość…" style="flex:1"><button class="primary" id="' + p + 'Send">Wyślij</button></div>';
+  }
+  function stopChat() { if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; } }
+  // opts: { as: 'admin'|'guardian'|'child', device, kid() → pid, notice(kind, text) }
+  function bindChat(p, opts) {
+    stopChat();
+    var box = $(p + 'Chat'), last = 0, kidNow = opts.kid();
+    if (opts.notice && $(p + 'Notice')) {
+      var go = function (kind) {
+        var t = $(p + 'Txt').value.trim();
+        if (!t) return toast('Wpisz treść wiadomości.');
+        opts.notice(kind, t);
+        $(p + 'Txt').value = '';
+      };
+      $(p + 'Notice').onclick = function () { go('notice'); };
+      $(p + 'Full').onclick = function () { go('message'); };
+    }
+    if (!box) return;
+    function draw(msgs, reset) {
+      if (reset) { box.innerHTML = ''; last = 0; }
+      if (reset && !msgs.length) { box.innerHTML = '<p class="muted">Jeszcze nie ma wiadomości.</p>'; return; }
+      if (msgs.length && box.querySelector('p.muted')) box.innerHTML = '';
+      msgs.forEach(function (m) {
+        if (m.id <= last) return;
+        last = m.id;
+        var mine = opts.as === 'child' ? m.role === 'child' : m.role !== 'child';
+        var d = document.createElement('div');
+        d.className = 'bubble ' + (mine ? 'mine' : 'theirs');
+        d.innerHTML = '<small>' + esc(m.from_name) + ' · ' + new Date(m.at * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + '</small>' + esc(m.text);
+        box.appendChild(d);
+      });
+      box.scrollTop = box.scrollHeight;
+    }
+    function load(reset) {
+      if (!document.body.contains(box)) { stopChat(); return; }
+      call({ action: 'chat', as: opts.as, device: opts.device, pid: kidNow, after: reset ? 0 : last }).then(function (r) {
+        if (!r.ok) { if (reset) box.innerHTML = '<p class="err">' + esc(r.error) + '</p>'; return; }
+        draw(arr(r.messages), reset);
+      });
+    }
+    function send() {
+      var t = $(p + 'In').value.trim();
+      if (!t) return;
+      $(p + 'Send').disabled = true;
+      call({ action: 'chat', op: 'send', as: opts.as, device: opts.device, pid: kidNow, text: t, after: last }).then(function (r) {
+        $(p + 'Send').disabled = false;
+        if (!r.ok) { toast(r.error); return; }
+        $(p + 'In').value = '';
+        draw(arr(r.messages), false);
+      });
+    }
+    $(p + 'Send').onclick = send;
+    $(p + 'In').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) send(); });
+    if ($(p + 'Kid')) $(p + 'Kid').onchange = function () { kidNow = this.value; load(true); };
+    load(true);
+    S.chatTimer = setInterval(function () { load(false); }, 4000);
+  }
+  function viewMsgs(v) {
+    var kids = people(S.cfg, 1);
+    v.innerHTML = msgCardHtml(kids, 'am', true);
+    bindChat('am', {
+      as: 'admin', device: S.device,
+      kid: function () { return $('amKid') ? $('amKid').value : (kids[0] ? kids[0].id : ''); },
+      notice: function (kind, t) { sendCommand(kind, { text: t, from: 'Admin' }, kind === 'message' ? 'Wysłano na cały ekran – pojawi się po synchronizacji iPada' : 'Wysłano – pojawi się po synchronizacji iPada'); }
+    });
+  }
+
   // ---------- Nadzór (podgląd, lokalizacja, zdjęcia, alarmy) ----------
   function mapsLink(loc) { return 'https://maps.google.com/?q=' + loc.lat + ',' + loc.lng; }
   function viewWatch(v) {
@@ -1661,7 +1755,7 @@
     });
     $('msgBtn').onclick = function () {
       var t = prompt('Komunikat, który wyskoczy dziecku na iPadzie:');
-      if (t && t.trim()) sendCommand('message', { text: t.trim().slice(0, 200) }, 'Komunikat wysłany – pojawi się po synchronizacji iPada');
+      if (t && t.trim()) sendCommand('message', { text: t.trim().slice(0, 200), from: 'Admin' }, 'Komunikat wysłany – pojawi się po synchronizacji iPada');
     };
   }
 

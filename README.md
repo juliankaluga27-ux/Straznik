@@ -77,6 +77,16 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Wiadomości do dziecka i czat (od 1.17.0)
+
+Admin (zakładka **Wiadomości**) i opiekun (karta „💬 Wiadomości do dziecka” w swoim panelu) mogą wysłać na iPada komunikat:
+- **📢 Tylko pokaż** – pasek u góry ekranu na 10 sekund, czytany na głos; nie przerywa zabawy.
+- **🖥 Na cały ekran** – duży napis zasłania iPada; przycisk OK da się kliknąć dopiero po 5 sekundach.
+
+Komunikat dociera przy najbliższej synchronizacji iPada.
+
+**Czat**: dziecko loguje się w panelu swoim kodem i ma okno „Czat z rodzicami”; admin i opiekun piszą w tym samym wątku. W otwartym czacie wiadomości pojawiają się w kilka sekund. Na iPadzie nowa wiadomość od rodzica wyskakuje jako pasek, a gdy trwa rozmowa, iPad przez 15 minut synchronizuje się co minutę. Opiekunowi wiadomości i czat wyłączysz w Uprawnieniach.
+
 ## Wi-Fi i Bluetooth bez kodu (od 1.16.0)
 
 Gdy aplikacja **Ustawienia** wymaga kodu, na ekranie z kodem jest przycisk **📶 Wi-Fi i Bluetooth**. Otwiera Ustawienia bez kodu, ale działają w nich tylko Wi-Fi (wybór sieci, hasło) i Bluetooth. Każda inna część Ustawień jest zasłonięta napisem „🔒 Ta część Ustawień wymaga kodu” z przyciskiem Wróć. Po wpisaniu kodu (albo w trybie admina) Ustawienia działają w całości. Przycisk wyłączysz w panelu: Ogólne → Ustawienia bez kodu.

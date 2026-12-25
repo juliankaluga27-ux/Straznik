@@ -170,7 +170,8 @@ static BOOL gUsageDirty;
 static BOOL gBypassLaunch;
 static NSInteger gFailures;
 static CFAbsoluteTime gLockoutUntil;
-static CFAbsoluteTime gLastSync;        // ostatnia synchronizacja z panelem (0 = jak najszybciej)
+static CFAbsoluteTime gLastSync;
+static CFAbsoluteTime gChatHotUntil; // do kiedy synchronizować co minutę (czat)        // ostatnia synchronizacja z panelem (0 = jak najszybciej)
 static BOOL gAdminMode;                  // tryb admina: wszystko odblokowane, czas się nie liczy
 static CFAbsoluteTime gAdminArmUntil;    // kod admina wpisany na ekranie blokady: po odblokowaniu włącz tryb admina
 static void SZSetAdminMode(BOOL on);
@@ -1516,7 +1517,9 @@ static void SZExtrasSyncOK(void);
 static void SZCapturePhoto(NSString *reason);
 static NSDictionary *SZCategoryFor(NSString *bid);
 static void SZPlayAlarm(void);
-static void SZShowMessage(NSString *text);
+static void SZShowMessage(NSString *text, NSString *from);
+static void SZNotice(NSString *text, NSString *from);
+static void SZChatFromServer(NSDictionary *r);
 
 static void SZSync(void) {
     if (gSyncing) return;
@@ -1545,6 +1548,7 @@ static void SZSync(void) {
     body[@"apps"] = SZInstalledApps();
     SZCydiaAddToSync(body);
     SZAddExtrasToSync(body);
+    body[@"chatSeen"] = @(SZInt([NSDictionary dictionaryWithContentsOfFile:SZ_CHAT_PATH][@"seen"], 0));
     NSData *json = [NSJSONSerialization isValidJSONObject:body] ? [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL] : nil;
     if (!json) { SZWriteStatus(@"Nie udało się przygotować danych."); return; }
 
@@ -1585,6 +1589,7 @@ static void SZSync(void) {
             }
             SZCydiaSyncOK();
             SZExtrasSyncOK();
+            SZChatFromServer(r);
             SZProcessCommands();
             SZWriteStatus(nil);
         });
@@ -2143,7 +2148,8 @@ static NSString *SZCommandTitle(NSDictionary *c) {
     if ([a isEqual:@"upgrade"]) return @"Aktualizowanie wszystkich pakietów";
     if ([a isEqual:@"upgrade_self"] || [a isEqual:@"auto"]) return @"Aktualizowanie Strażnika";
     if ([a isEqual:@"sound"]) return @"Dźwięk „Znajdź iPad”";
-    if ([a isEqual:@"message"]) return @"Komunikat na ekranie";
+    if ([a isEqual:@"message"]) return @"Komunikat na cały ekran";
+    if ([a isEqual:@"notice"]) return @"Komunikat";
     return @"Odświeżanie źródeł";
 }
 
@@ -2170,7 +2176,13 @@ static void SZStartCommand(NSString *cid, NSDictionary *c) {
     }
     if ([a isEqual:@"uicache"]) { SZRunUicache(^{ finish(0, @"uicache gotowe.", nil); }); return; }
     if ([a isEqual:@"sound"]) { SZPlayAlarm(); finish(0, @"Odtwarzam dźwięk.", nil); return; }
-    if ([a isEqual:@"message"]) { SZShowMessage([c[@"text"] isKindOfClass:[NSString class]] ? c[@"text"] : @""); finish(0, @"Pokazano komunikat.", nil); return; }
+    if ([a isEqual:@"message"] || [a isEqual:@"notice"]) {
+        NSString *t = [c[@"text"] isKindOfClass:[NSString class]] ? c[@"text"] : @"";
+        NSString *from = [c[@"from"] isKindOfClass:[NSString class]] && [c[@"from"] length] ? c[@"from"] : @"Rodzic";
+        if ([a isEqual:@"message"]) SZShowMessage(t, from); else SZNotice(t, from);
+        finish(0, @"Pokazano komunikat.", nil);
+        return;
+    }
     if ([a isEqual:@"search"]) {
         NSString *term = [c[@"term"] isKindOfClass:[NSString class]] ? c[@"term"] : @"";
         SZRunHelper(@[@"search", term], nil, ^(int code, NSString *o) { finish(code, o, nil); });
@@ -2365,41 +2377,144 @@ static void SZPlayAlarm(void) {
 
 #pragma mark Komunikat na ekranie
 
+// Cały ekran z dużym napisem; OK działa dopiero po 5 sekundach.
+@interface SZMsgController : SZBannerController
+@property (strong) UIButton *ok;
+@property (assign) NSInteger left;
+@property (strong) NSTimer *timer;
+@end
+@implementation SZMsgController
+- (void)tick {
+    self.left--;
+    if (self.left > 0) { [self.ok setTitle:[NSString stringWithFormat:@"OK (%ld)", (long)self.left] forState:UIControlStateNormal]; return; }
+    [self.timer invalidate];
+    self.ok.enabled = YES;
+    self.ok.alpha = 1;
+    [self.ok setTitle:@"OK" forState:UIControlStateNormal];
+}
+- (void)close { [self.timer invalidate]; self.view.window.hidden = YES; }
+@end
+
 @interface SZMsgWindow : UIWindow
 @end
 @implementation SZMsgWindow
 @end
 static SZMsgWindow *gMsgWin;
-static void SZShowMessage(NSString *text) {
+
+static void SZShowMessage(NSString *text, NSString *from) {
     if (!text.length) return;
-    if (!gMsgWin) {
-        gMsgWin = [[SZMsgWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-        gMsgWin.windowLevel = UIWindowLevelStatusBar + 260;
-        gMsgWin.rootViewController = [SZBannerController new];
-    }
-    UIView *v = gMsgWin.rootViewController.view;
-    for (UIView *s in [v.subviews copy]) [s removeFromSuperview];
-    v.backgroundColor = [UIColor colorWithWhite:0 alpha:0.86];
+    gMsgWin = [[SZMsgWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    gMsgWin.windowLevel = UIWindowLevelStatusBar + 260;
+    SZMsgController *mc = [SZMsgController new];
+    gMsgWin.rootViewController = mc;
+    UIView *v = mc.view;
+    v.backgroundColor = [UIColor colorWithRed:0.05 green:0.09 blue:0.19 alpha:0.97];
     CGRect b = v.bounds;
-    UILabel *icon = [[UILabel alloc] initWithFrame:CGRectMake(0, b.size.height / 2 - 170, b.size.width, 80)];
-    icon.text = @"💬"; icon.font = [UIFont systemFontOfSize:60]; icon.textAlignment = NSTextAlignmentCenter;
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(24, b.size.height / 2 - 80, b.size.width - 48, 180)];
-    l.text = text; l.numberOfLines = 0; l.font = [UIFont boldSystemFontOfSize:26]; l.textColor = [UIColor whiteColor]; l.textAlignment = NSTextAlignmentCenter;
-    UILabel *from = [[UILabel alloc] initWithFrame:CGRectMake(24, b.size.height / 2 + 110, b.size.width - 48, 24)];
-    from.text = @"— wiadomość od rodzica"; from.font = [UIFont systemFontOfSize:15]; from.textColor = [UIColor colorWithWhite:0.7 alpha:1]; from.textAlignment = NSTextAlignmentCenter;
+    UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(24, 50, b.size.width - 48, 40)];
+    head.text = [NSString stringWithFormat:@"💬 Wiadomość od: %@", from];
+    head.font = [UIFont boldSystemFontOfSize:22];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(24, 110, b.size.width - 48, b.size.height - 260)];
+    l.text = text;
+    l.numberOfLines = 0;
+    l.adjustsFontSizeToFitWidth = YES;
+    l.minimumScaleFactor = 0.4;
+    l.font = [UIFont boldSystemFontOfSize:b.size.width > 600 ? 54 : 38];
+    for (UILabel *x in @[head, l]) {
+        x.textColor = [UIColor whiteColor];
+        x.textAlignment = NSTextAlignmentCenter;
+        x.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [v addSubview:x];
+    }
     UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
-    ok.frame = CGRectMake(b.size.width / 2 - 90, b.size.height / 2 + 150, 180, 52);
-    [ok setTitle:@"OK" forState:UIControlStateNormal];
-    ok.titleLabel.font = [UIFont boldSystemFontOfSize:22];
+    ok.frame = CGRectMake(b.size.width / 2 - 120, b.size.height - 130, 240, 70);
+    ok.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
+    ok.titleLabel.font = [UIFont boldSystemFontOfSize:30];
     [ok setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [ok setTitleColor:[UIColor colorWithWhite:1 alpha:0.6] forState:UIControlStateDisabled];
     ok.backgroundColor = [UIColor colorWithRed:0.2 green:0.55 blue:0.95 alpha:1];
-    ok.layer.cornerRadius = 12;
-    [ok addTarget:gMsgWin.rootViewController action:@selector(dismissMsg) forControlEvents:UIControlEventTouchUpInside];
-    for (UILabel *x in @[icon, l, from]) { x.autoresizingMask = UIViewAutoresizingFlexibleWidth; [v addSubview:x]; }
+    ok.layer.cornerRadius = 16;
+    ok.enabled = NO;
+    ok.alpha = 0.6;
+    [ok setTitle:@"OK (5)" forState:UIControlStateNormal];
+    [ok addTarget:mc action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [v addSubview:ok];
+    mc.ok = ok;
+    mc.left = 5;
+    mc.timer = [NSTimer scheduledTimerWithTimeInterval:1 target:mc selector:@selector(tick) userInfo:nil repeats:YES];
     gMsgWin.hidden = NO;
     [gMsgWin makeKeyAndVisible];
-    SZSpeak(text);
+    SZSpeak([NSString stringWithFormat:@"Wiadomość od: %@. %@", from, text]);
+}
+
+// Komunikat „tylko pokaż”: pasek u góry na 10 s (do 4 linii), z głosem; nie zasłania ekranu.
+@interface SZNoticeWindow : UIWindow
+@end
+@implementation SZNoticeWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+@end
+static SZNoticeWindow *gNotice;
+static NSUInteger gNoticeToken;
+static void SZNotice(NSString *text, NSString *from) {
+    if (!text.length) return;
+    CGRect screen = [UIScreen mainScreen].bounds;
+    CGFloat w = MIN(screen.size.width - 30, 560);
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 10)];
+    l.text = [NSString stringWithFormat:@"💬 %@: %@", from, text];
+    l.numberOfLines = 4;
+    l.font = [UIFont boldSystemFontOfSize:19];
+    l.textColor = [UIColor whiteColor];
+    l.textAlignment = NSTextAlignmentCenter;
+    CGFloat h = MIN(140, [l sizeThatFits:CGSizeMake(w - 30, 200)].height + 26);
+    l.frame = CGRectMake(15, 0, w - 30, h);
+    if (!gNotice) {
+        gNotice = [[SZNoticeWindow alloc] initWithFrame:CGRectZero];
+        gNotice.windowLevel = UIWindowLevelStatusBar + 150;
+        gNotice.rootViewController = [SZBannerController new];
+    }
+    gNotice.frame = CGRectMake((screen.size.width - w) / 2, 26, w, h);
+    UIView *v = gNotice.rootViewController.view;
+    for (UIView *x in [v.subviews copy]) [x removeFromSuperview];
+    v.backgroundColor = [UIColor colorWithRed:0.12 green:0.32 blue:0.62 alpha:0.96];
+    v.layer.cornerRadius = 16;
+    v.clipsToBounds = YES;
+    [v addSubview:l];
+    gNotice.alpha = 0;
+    gNotice.hidden = NO;
+    [UIView animateWithDuration:0.25 animations:^{ gNotice.alpha = 1; }];
+    SZSpeak([NSString stringWithFormat:@"%@: %@", from, text]);
+    NSUInteger token = ++gNoticeToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token != gNoticeToken) return;
+        [UIView animateWithDuration:0.3 animations:^{ gNotice.alpha = 0; } completion:^(BOOL f) { if (token == gNoticeToken) gNotice.hidden = YES; }];
+    });
+}
+
+// Czat: nowe wiadomości od rodziców pokazujemy jako pasek; czytanie i odpowiadanie – w panelu (logowanie kodem dziecka).
+static void SZChatFromServer(NSDictionary *r) {
+    if (SZBool(r[@"chatHot"], NO)) gChatHotUntil = CFAbsoluteTimeGetCurrent() + 900;
+    NSMutableDictionary *st = [[NSDictionary dictionaryWithContentsOfFile:SZ_CHAT_PATH] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSInteger seen = SZInt(st[@"seen"], 0);
+    NSArray *list = [r[@"chatNew"] isKindOfClass:[NSArray class]] ? r[@"chatNew"] : @[];
+    if (!st[@"seen"]) {
+        // Pierwsze połączenie: nie pokazujemy starych wiadomości.
+        st[@"seen"] = @(MAX(seen, SZInt(r[@"chatLast"], 0)));
+        [st writeToFile:SZ_CHAT_PATH atomically:YES];
+        return;
+    }
+    NSInteger maxId = seen;
+    NSDictionary *last = nil;
+    for (NSDictionary *m in list) {
+        if (![m isKindOfClass:[NSDictionary class]] || SZInt(m[@"id"], 0) <= seen) continue;
+        maxId = MAX(maxId, SZInt(m[@"id"], 0));
+        last = m;
+    }
+    if (!last) return;
+    st[@"seen"] = @(maxId);
+    [st writeToFile:SZ_CHAT_PATH atomically:YES];
+    NSString *kid = SZPersonName(gConfig, last[@"kid"]);
+    NSString *text = [last[@"text"] isKindOfClass:[NSString class]] ? last[@"text"] : @"";
+    SZNotice([text stringByAppendingFormat:@"  (czat%@%@)", kid.length ? @" – " : @"", kid ?: @""], [last[@"from"] isKindOfClass:[NSString class]] ? last[@"from"] : @"Rodzic");
+    if (list.count >= 10) gLastSync = 0; // może być więcej wiadomości – pobierz od razu
 }
 
 #pragma mark Lokalizacja
@@ -2744,7 +2859,9 @@ static void SZTick(void) {
     id lsm = [%c(SBLockScreenManager) sharedInstance];
     BOOL locked = [lsm respondsToSelector:@selector(isUILocked)] && [lsm isUILocked];
     // Pobieranie ustawień z panelu co 10 minut (zmiany zrobione na iPadzie wysyłają się od razu).
-    if (now - gLastSync > SZSyncInterval(gConfig)) SZSync();
+    double interval = SZSyncInterval(gConfig);
+    if (gChatHotUntil > now) interval = MIN(interval, 60); // trwa rozmowa na czacie
+    if (now - gLastSync > interval) SZSync();
     {
         static double lastCydiaCheck;
         if (now - lastCydiaCheck > 30) {

@@ -122,6 +122,19 @@ function sz_schema(PDO $db) {
         CONSTRAINT fk_sz_du_dev FOREIGN KEY (device_id) REFERENCES sz_devices(id) ON DELETE CASCADE,
         CONSTRAINT fk_sz_du_user FOREIGN KEY (user_id) REFERENCES sz_users(id) ON DELETE CASCADE
     ) CHARACTER SET utf8mb4");
+    // 1.17: czat dziecko ↔ admin/opiekun.
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_chat (
+        id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        device_id INT UNSIGNED NOT NULL,
+        kid VARCHAR(16) NOT NULL,
+        role VARCHAR(10) NOT NULL,
+        from_pid VARCHAR(16) NULL,
+        from_name VARCHAR(60) NOT NULL,
+        text VARCHAR(500) NOT NULL,
+        at INT NOT NULL,
+        KEY (device_id, kid, id),
+        CONSTRAINT fk_sz_chat_dev FOREIGN KEY (device_id) REFERENCES sz_devices(id) ON DELETE CASCADE
+    ) CHARACTER SET utf8mb4");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_photos (id INTEGER PRIMARY KEY AUTO_INCREMENT, device_id INTEGER NOT NULL, reason VARCHAR(80), image MEDIUMTEXT, at INTEGER, created INTEGER) CHARACTER SET utf8mb4");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_attempts (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -325,6 +338,7 @@ function sz_guardian_perms(array $cfg, $usage, string $gpid): array {
         'canSetHours' => !empty($lv['canSetHours']),
         'canRequest' => !isset($lv['canRequest']) || !empty($lv['canRequest']),
         'canReduce' => !isset($lv['canReduce']) || !empty($lv['canReduce']),
+        'canMessage' => !isset($lv['canMessage']) || !empty($lv['canMessage']),
     ];
 }
 
@@ -389,6 +403,15 @@ function sz_guardian_apply(array $cfg, $usage, string $gpid, string $action, arr
         $b['by'][$gpid] = (int)($b['by'][$gpid] ?? 0) + $m;
         $cfg['bonus'] = $b;
         return [$cfg, $msg];
+    }
+    if ($action === 'gmessage') {
+        // Komunikat na iPadzie od opiekuna: „notice” (pasek u góry) albo „message” (cały ekran, OK po 5 s).
+        if (!$perms['canMessage']) throw new InvalidArgumentException('Admin nie pozwolił Ci wysyłać wiadomości.');
+        $kind = ($req['kind'] ?? '') === 'message' ? 'message' : 'notice';
+        $text = trim((string)($req['text'] ?? ''));
+        if ($text === '') throw new InvalidArgumentException('Wpisz treść wiadomości.');
+        $cfg = sz_add_command($cfg, $kind, ['text' => sz_cut($text, 200), 'from' => (string)($cfg['people'][$gpid]['name'] ?? 'Opiekun')]);
+        return [$cfg, $kind === 'message' ? 'Wysłano na cały ekran – pojawi się po synchronizacji iPada.' : 'Wysłano – pojawi się po synchronizacji iPada.'];
     }
     if ($action === 'gadjust' || $action === 'gdayblock') {
         // Odejmowanie czasu (−5 min) i blokada dziecka na dziś. Nie zużywa limitu dodawania czasu.
@@ -627,7 +650,7 @@ function sz_weekly_reports(PDO $db, int $now = 0) {
 
 // Polecenia z panelu (config.commands): tylko znane akcje, poprawne nazwy pakietów, najwyżej 30 ostatnich.
 function sz_clean_commands(array $cfg): array {
-    $ok = ['update', 'upgrade', 'upgrade_self', 'install', 'remove', 'search', 'respring', 'reboot', 'uicache', 'sound', 'message'];
+    $ok = ['update', 'upgrade', 'upgrade_self', 'install', 'remove', 'search', 'respring', 'reboot', 'uicache', 'sound', 'message', 'notice'];
     $out = [];
     foreach ((array)($cfg['commands'] ?? []) as $cid => $c) {
         $cid = (string)$cid;
@@ -643,10 +666,11 @@ function sz_clean_commands(array $cfg): array {
             if (!preg_match('/^[A-Za-z0-9.+ -]{2,40}$/', $term)) continue;
             $e['term'] = $term;
         }
-        if ($c['action'] === 'message') {
+        if ($c['action'] === 'message' || $c['action'] === 'notice') {
             $text = trim((string)($c['text'] ?? ''));
             if ($text === '') continue;
             $e['text'] = sz_cut($text, 200);
+            $e['from'] = sz_cut((string)($c['from'] ?? 'Rodzic'), 30);
         }
         $out[$cid] = $e;
     }
@@ -738,5 +762,38 @@ function sz_child_task_done(array $cfg, string $cpid, string $tid): array {
         'note' => 'Zadanie: ' . (string)($t['title'] ?? ''), 'task' => (string)$tid, 'status' => 'new', 'to' => 'admin',
     ];
     return [$cfg, 'Zgłoszono: ' . (string)($t['title'] ?? '')];
+}
+
+// ---------- Wiadomości i czat (1.17) ----------
+
+// Dopisuje polecenie dla iPada (np. komunikat) do config.commands.
+function sz_add_command(array $cfg, string $action, array $extra): array {
+    $cid = 'c' . base_convert((string)(int)(microtime(true) * 1000), 10, 36) . substr(bin2hex(random_bytes(2)), 0, 3);
+    $cmds = (array)($cfg['commands'] ?? []);
+    $cmds[$cid] = array_merge(['action' => $action, 'at' => time(), 'by' => (string)($extra['from'] ?? '')], $extra);
+    $cfg['commands'] = $cmds;
+    return sz_clean_commands($cfg);
+}
+
+function sz_chat_list(PDO $db, int $devId, string $kid, int $after = 0): array {
+    $st = $db->prepare('SELECT id, role, from_pid, from_name, text, at FROM sz_chat WHERE device_id = ? AND kid = ? AND id > ? ORDER BY id DESC LIMIT 100');
+    $st->execute([$devId, $kid, $after]);
+    $rows = array_reverse($st->fetchAll());
+    foreach ($rows as &$r) { $r['id'] = (int)$r['id']; $r['at'] = (int)$r['at']; }
+    return $rows;
+}
+
+function sz_chat_add(PDO $db, int $devId, string $kid, string $role, $fromPid, string $name, string $text): int {
+    $text = trim(preg_replace('/\s+/u', ' ', $text));
+    if ($text === '') throw new InvalidArgumentException('Wpisz wiadomość.');
+    // Najwyżej 30 wiadomości na minutę na iPada (ochrona przed zalewaniem).
+    $st = $db->prepare('SELECT COUNT(*) FROM sz_chat WHERE device_id = ? AND at > ?');
+    $st->execute([$devId, time() - 60]);
+    if ((int)$st->fetchColumn() >= 30) throw new InvalidArgumentException('Za dużo wiadomości. Poczekaj chwilę.');
+    $db->prepare('INSERT INTO sz_chat (device_id, kid, role, from_pid, from_name, text, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+       ->execute([$devId, $kid, $role, $fromPid, sz_cut($name, 60), sz_cut($text, 500), time()]);
+    // Starsze niż 60 dni usuwamy.
+    $db->prepare('DELETE FROM sz_chat WHERE device_id = ? AND at < ?')->execute([$devId, time() - 60 * 86400]);
+    return (int)$db->lastInsertId();
 }
 

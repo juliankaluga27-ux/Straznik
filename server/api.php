@@ -146,6 +146,18 @@ case 'sync': {
         if ($row = $st->fetch()) sz_notify_requests($db, $row, $newCfg);
     }
     if ($newAlerts) { $st = $db->prepare('SELECT * FROM sz_devices WHERE code = ?'); $st->execute([$code]); if ($row = $st->fetch()) sz_notify_alerts($db, $row); }
+    // Czat: nowe wiadomości od rodziców → iPad pokaże je dziecku; „chatHot” = szybsza synchronizacja przez 15 min.
+    if (!empty($d['id'])) {
+        $seen = (int)($req['chatSeen'] ?? 0);
+        $st = $db->prepare("SELECT id, kid, from_name, text, at FROM sz_chat WHERE device_id = ? AND id > ? AND role <> 'child' ORDER BY id LIMIT 10");
+        $st->execute([$d['id'], $seen]);
+        $resp['chatNew'] = array_map(function ($r) { return ['id' => (int)$r['id'], 'kid' => $r['kid'], 'from' => $r['from_name'], 'text' => $r['text']]; }, $st->fetchAll());
+        $st = $db->prepare('SELECT MAX(id), MAX(at) FROM sz_chat WHERE device_id = ?');
+        $st->execute([$d['id']]);
+        list($maxId, $maxAt) = $st->fetch(PDO::FETCH_NUM);
+        $resp['chatLast'] = (int)$maxId;
+        $resp['chatHot'] = $maxAt && (int)$maxAt > $now - 900;
+    }
     sz_out(200, $resp);
 }
 
@@ -435,6 +447,7 @@ case 'gsethours':
 case 'grequest':
 case 'gadjust':
 case 'gdayblock':
+case 'gmessage':
 case 'gdecide': {
     $t = (string)($_COOKIE['sz_gsession'] ?? '');
     if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się jako opiekun.');
@@ -531,6 +544,45 @@ case 'aasguardian': {
     $db->prepare('INSERT INTO sz_gsessions (device_id, pid, token_hash, expires_at) VALUES (?, ?, ?, ?)')->execute([$d['id'], $gpid, hash('sha256', $token), $now + SZ_SESSION_SHORT]);
     header('Set-Cookie: sz_gsession=' . $token . '; Path=' . $path . '; HttpOnly; SameSite=Strict' . (sz_https() ? '; Secure' : ''), false);
     sz_out(200, ['ok' => true, 'role' => 'guardian']);
+}
+
+case 'chat': {
+    // Czat dziecka z rodzicami. as = admin | guardian | child; op = list | send.
+    $as = (string)($req['as'] ?? '');
+    $op = ($req['op'] ?? 'list') === 'send' ? 'send' : 'list';
+    $after = max(0, (int)($req['after'] ?? 0));
+    $people = [];
+    if ($as === 'child' || $as === 'guardian') {
+        $t = (string)($_COOKIE[$as === 'child' ? 'sz_csession' : 'sz_gsession'] ?? '');
+        if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się.');
+        $st = $db->prepare('SELECT d.*, g.pid AS spid FROM sz_gsessions g JOIN sz_devices d ON d.id = g.device_id WHERE g.token_hash = ? AND g.expires_at > ?');
+        $st->execute([hash('sha256', $t), $now]);
+        $d = $st->fetch();
+        if (!$d) sz_fail(401, 'Sesja wygasła. Zaloguj się ponownie.');
+        $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
+        $me = (string)$d['spid'];
+        $rank = (int)($cfg['people'][$me]['rank'] ?? 0);
+        if ($rank !== ($as === 'child' ? 1 : 2)) sz_fail(401, 'Tego konta już nie ma.');
+        if ($as === 'guardian' && !sz_guardian_perms($cfg, sz_json_decode($d['usage_json'] ?? ''), $me)['canMessage']) sz_fail(403, 'Admin nie pozwolił Ci pisać z dzieckiem.');
+        $kid = $as === 'child' ? $me : (string)($req['pid'] ?? '');
+        $name = (string)($cfg['people'][$me]['name'] ?? ($as === 'child' ? 'Dziecko' : 'Opiekun'));
+        $fromPid = $me;
+    } else {
+        $code = sz_device_code($req['device'] ?? '');
+        $d = sz_current_user() ? device_for_user($db, (int)sz_current_user()['id'], $code) : sz_admin_device($db, $code);
+        if (!$d) sz_fail(401, 'Zaloguj się.');
+        $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
+        $kid = (string)($req['pid'] ?? '');
+        $name = 'Admin';
+        $fromPid = null;
+        $as = 'admin';
+    }
+    if ((int)($cfg['people'][$kid]['rank'] ?? 0) !== 1) sz_fail(400, 'Nie ma takiego dziecka.');
+    if ($op === 'send') {
+        try { sz_chat_add($db, (int)$d['id'], $kid, $as, $fromPid, $name, (string)($req['text'] ?? '')); }
+        catch (InvalidArgumentException $e) { sz_fail(400, $e->getMessage()); }
+    }
+    sz_out(200, ['ok' => true, 'kid' => $kid, 'kidName' => (string)($cfg['people'][$kid]['name'] ?? ''), 'me' => $as, 'messages' => sz_chat_list($db, (int)$d['id'], $kid, $after)]);
 }
 
 case 'alogout': {

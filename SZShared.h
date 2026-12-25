@@ -158,7 +158,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.16.0"
+#define SZ_VERSION            @"1.17.0"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 // Ustawienia otwarte bez kodu: tylko Wi-Fi i Bluetooth (zapisuje SpringBoard, czyta aplikacja Ustawienia).
 #define SZ_PREFSMODE_PATH     @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.prefsmode.plist"
@@ -197,6 +197,7 @@ static inline NSString *SZFormatDeviceCode(NSString *code) {
 #define SZ_APPS_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.apps.plist"
 #define SZ_DONE_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.done.plist"
 #define SZ_HISTORY_PATH       @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.history.plist"
+#define SZ_CHAT_PATH          @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.chat.plist"
 #define SZ_ALERTS_PATH        @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.alerts.plist"
 
 #pragma mark - Kod blokady iPada dla trybu admina
