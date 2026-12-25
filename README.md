@@ -77,6 +77,19 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 
 Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
 
+## Na żywo i powiadomienia (od 1.18.0)
+
+Te funkcje działają na własnym serwerze VPS z usługą „na żywo” (folder `live/`). Bez niej panel działa jak w 1.17: czat odświeża się co kilka sekund, a iPad pobiera zmiany przy synchronizacji. Instalacja krok po kroku jest w `server/INSTRUKCJA.txt`, w rozdziale „VPS: instalacja i powiadomienia”.
+
+- **Czat od razu**, z „pisze…”, ✓ (wysłane) i ✓✓ (przeczytane). ✓✓ pojawia się, gdy przeczyta ktokolwiek z drugiej strony.
+- **Rodzice:** osobny wątek admina i opiekunów. Dziecko go nie widzi.
+- **Zdjęcia i nagrania:** zdjęcia do 5 MB, nagrania do 2 minut. Na starym iPadzie nagrania da się odtworzyć, ale nie nagrać. Aplikacja Strażnik Panel nie wysyła zdjęć – użyj przeglądarki.
+- **Polecenia w kilka sekund.** iPad czeka na jednym długim zapytaniu, tylko przez Wi-Fi. Przy słabej baterii wraca do zwykłej synchronizacji.
+- **Karta „Na żywo”** w panelu admina: otwarta aplikacja, pozostały czas, bateria i Wi-Fi. iPad wysyła to tylko wtedy, gdy ktoś ma panel otwarty.
+- **Powiadomienia** w telefonie, na Telegramie i przez ntfy: wiadomość, prośba dziecka, próba obejścia, błędne kody, iPad zniknął. Każdy wybiera swoje.
+- **Alarm, gdy iPad zniknie** (domyślnie po 2 godzinach, w nocy cisza), i drugi, gdy wróci.
+- **Kopia bazy i plików co noc** (14 dni), ochrona logowania i pilnowanie usług: skrypty w `deploy/`.
+
 ## Wiadomości do dziecka i czat (od 1.17.0)
 
 Admin (zakładka **Wiadomości**) i opiekun (karta „💬 Wiadomości do dziecka” w swoim panelu) mogą wysłać na iPada komunikat:
@@ -243,7 +256,7 @@ W zakładce „Szybko” możesz:
 - wyłączyć liczenie czasu aplikacji do limitu,
 - zmienić nazwy poziomów.
 
-iPad pobiera zmiany z panelu co 10 minut. Zmiany zrobione na iPadzie wysyła od razu. Każda synchronizacja to jedno krótkie zapytanie, więc wpływ na baterię jest pomijalny.
+iPad pobiera zmiany z panelu co 10 minut, a z usługą „na żywo” (od 1.18) w kilka sekund. Zmiany zrobione na iPadzie wysyła od razu. Każda synchronizacja to jedno krótkie zapytanie, więc wpływ na baterię jest pomijalny.
 
 W panelu ustawisz też, kto może otwierać Cydię, i zlecisz usunięcie aplikacji z iPada. Usunięcie nastąpi przy najbliższej synchronizacji.
 

@@ -4,7 +4,7 @@ STRAŻNIK – ZDALNY PANEL (multiplicatingkid.pl/guarder)
    Zapisz: nazwę bazy, nazwę użytkownika, hasło i host (zwykle "localhost").
 2. Skopiuj plik config.example.php jako config.php i wpisz w nim te dane.
 3. Wgraj przez FTP lub menedżer plików do katalogu /guarder na serwerze:
-   index.html, api.php, lib.php, config.php, check.php, update.php, .htaccess
+   wszystkie pliki z katalogu server/ (razem z .htaccess) i swój config.php
    (plik .htaccess jest ukryty – włącz pokazywanie ukrytych plików).
 4. Otwórz https://multiplicatingkid.pl/guarder i załóż konto (e-mail i hasło).
    Tabele w bazie utworzą się same.
@@ -28,6 +28,105 @@ Gdy żaden opiekun nie ma e-maila, mail idzie do admina.
 RAPORT TYGODNIOWY (od 1.6)
 W poniedziałek, przy pierwszym połączeniu iPada lub panelu z serwerem, admin dostaje mail
 z podsumowaniem poprzedniego tygodnia. Wyłączysz go w panelu: Ogólne → Raport tygodniowy.
+
+VPS: INSTALACJA I POWIADOMIENIA (od 1.18)
+Ten rozdział jest tylko dla własnego serwera (VPS). Na zwykłym hostingu go pomiń – panel
+działa wtedy jak dotąd: czat odświeża się co kilka sekund, a iPad pobiera zmiany przy synchronizacji.
+
+Co daje: czat bez czekania, polecenia na iPadzie w kilka sekund, karta „Na żywo”, zdjęcia
+i nagrania na czacie, powiadomienia (telefon, Telegram, ntfy), alarm, gdy iPad zniknie, i kopia co noc.
+
+A. Instalacja (raz)
+ 1. Najpierw zaktualizuj panel do 1.18.0: panel → Konto → Aktualizacje panelu → sprawdź i zaktualizuj.
+ 2. Otwórz terminal serwera (ten sam, w którym logujesz się przez SSH) i wklej po kolei:
+      git clone https://github.com/juliankaluga27-ux/Straznik ~/straznik-instalator
+      cd ~/straznik-instalator
+      sudo bash deploy/install.sh
+    Serwer zapyta o hasło do sudo. Podczas pisania hasła nic nie widać – to normalne.
+ 3. Instalator pyta o każdą ważną zmianę. Enter wybiera odpowiedź napisaną wielką literą.
+    Przed zmianą pliku robi jego kopię w /var/backups/guarder/pliki. Haseł nie pokazuje.
+ 4. Na końcu powinny być trzy ptaszki: panel, usługa na żywo, kopia zapasowa.
+ 5. Na iPadzie zaktualizuj Strażnika do 1.18.0 (Cydia albo panel → Cydia → Aktualizuj Strażnika).
+
+ Instalator sam rozpoznaje serwer. Gdy panel działa w Dockerze za Caddy, dokłada jeden kontener
+ i nie rusza innych stron. Na czystym serwerze (Ubuntu 24.04 lub Debian 12) instaluje wszystko:
+ nginx, HTTPS, PHP i bazę.
+
+B. Aktualizacja usługi
+ Panel aktualizuje się sam, ale usługa „na żywo” nie. Gdy opis nowej wersji o tym mówi, wklej:
+      cd ~/straznik-instalator && git pull && sudo bash deploy/install.sh
+
+C. Powiadomienia w telefonie
+ 1. iPhone (iOS 16.4 lub nowszy): otwórz panel w Safari → Udostępnij → Do ekranu początkowego.
+    Potem otwórz panel z tej nowej ikony. Bez tego iPhone nie pozwoli na powiadomienia.
+    Android: otwórz panel w Chrome (możesz też wybrać menu ⋮ → Dodaj do ekranu głównego).
+ 2. Zaloguj się i otwórz zakładkę Powiadomienia.
+ 3. Włącz powiadomienia na tym telefonie, zgódź się w okienku i wyślij test.
+ 4. W tabeli zaznacz, o czym chcesz wiedzieć. Każdy opiekun ustawia to u siebie.
+
+D. Telegram
+ 1. W Telegramie napisz do @BotFather: /newbot, podaj nazwę bota i skopiuj token.
+ 2. Admin: panel → Powiadomienia → Telegram → wklej token. Tokenu nikomu nie wysyłaj.
+ 3. Każdy (admin i opiekun): przycisk „Połącz mój Telegram”, a potem Start w Telegramie.
+ Odpowiedz w Telegramie na wiadomość od bota – odpowiedź trafi na czat dziecka.
+ Przy prośbie o czas są przyciski „Daj 15 min” i „Odmów”.
+ Treść wiadomości przechodzi przez serwery Telegrama.
+
+E. ntfy (darmowa aplikacja, bez konta)
+ 1. Zainstaluj aplikację ntfy. W panelu: Powiadomienia → Włącz ntfy.
+ 2. W aplikacji dodaj temat (Subscribe) – przepisz nazwę z panelu. Nikomu jej nie pokazuj.
+ 3. „Wyślij test”. Treść czatu jest domyślnie ukryta, bo przechodzi przez serwer ntfy.sh.
+ Własny serwer ntfy (tylko Docker): ustaw w domenie adres, np. ntfy.twoja-domena.pl, na ten VPS
+ i uruchom:  sudo bash deploy/install.sh --ntfy=ntfy.twoja-domena.pl
+
+F. Alarm, gdy iPad zniknie
+ Panel → Nadzór: po ilu godzinach bez połączenia ma przyjść alarm (domyślnie 2) i w jakich
+ godzinach ma być cisza (domyślnie 21:00–7:00). Przychodzi jedno powiadomienie, a po powrocie drugie.
+ iPad długo uśpiony albo rozładowany też „znika”. Gdy alarmów jest za dużo, zwiększ liczbę godzin.
+ Serwer pilnuje sam siebie co 5 minut: zatrzymaną usługę uruchamia ponownie, a gdy to nie pomoże,
+ wysyła alarm. Gdy wyłączy się cały serwer, alarmu nie będzie – nie ma go kto wysłać.
+
+G. Kopie i przywracanie
+ Kopia bazy, zdjęć i nagrań robi się co noc około 2:40 i jest trzymana 14 dni w /var/backups/guarder.
+ Leży na tym samym serwerze, więc nie pomoże, gdy zepsuje się cały serwer.
+      sudo guarder-kopia                → kopia teraz
+      sudo guarder-przywroc             → lista kopii
+      sudo guarder-przywroc ostatnia    → przywraca najnowszą (pyta o potwierdzenie)
+
+H. Gdy coś nie działa
+ Uruchom instalator jeszcze raz – można to robić dowolnie często.
+ Zablokowany adres po 10 złych hasłach (na godzinę):  sudo fail2ban-client unban --all
+ Wyłączenie usługi (panel wróci do odpytywania): w Dockerze  docker stop guarder-live
+ na serwerze bez Dockera  sudo systemctl stop guarder-live
+
+I. Dla informatyka: własny docker-compose.override.yml
+ Gdy masz już taki plik, instalator go nie nadpisze bez zgody. Dopisz wtedy w nim (nazwy usług
+ i sieci zmień na swoje) i uruchom instalator ponownie:
+   services:
+     web:
+       volumes: ["/var/lib/guarder:/var/lib/guarder"]
+     guarder-live:
+       build: /opt/guarder/live
+       image: guarder-live
+       container_name: guarder-live
+       restart: unless-stopped
+       user: "33:33"
+       read_only: true
+       tmpfs: [/tmp]
+       cap_drop: [ALL]
+       security_opt: ["no-new-privileges:true"]
+       environment:
+         LIVE_ENV_FILE: /etc/guarder/live.env
+         HOST: 0.0.0.0
+         NOTIFY_HOST: 0.0.0.0
+       volumes:
+         - /var/lib/guarder:/var/lib/guarder
+         - /etc/guarder/live.env:/etc/guarder/live.env:ro
+       networks: [default, guarder_proxy]
+   networks:
+     guarder_proxy:
+       external: true
+       name: nazwa-sieci-caddy
 
 APLIKACJA NA TELEFON
 Strażnik Panel (AltStore/KSign): źródło https://juliankaluga27-ux.github.io/cydia-repo/altstore.json

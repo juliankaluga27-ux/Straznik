@@ -58,6 +58,12 @@ if (is_file(dirname(__FILE__) . '/config.php') && extension_loaded('pdo_mysql'))
 }
 row($rows, $dbOk, 'Baza danych MySQL', $dbInfo);
 
+// Dodatki 1.18 – nieobowiązkowe, dlatego zawsze zielone.
+$cc = isset($c) && is_array($c) ? $c : array();
+$md = isset($cc['media_dir']) ? (string)$cc['media_dir'] : '';
+row($rows, true, 'Usługa na żywo i powiadomienia (nieobowiązkowe)', empty($cc['live_url']) ? 'wyłączona – panel działa przez odpytywanie. Włączysz ją na VPS (INSTRUKCJA.txt).' : 'włączona w config.php');
+row($rows, true, 'Zdjęcia i nagrania na czacie (nieobowiązkowe)', $md === '' ? 'wyłączone' : (is_dir($md) && is_writable($md) ? 'działają' : 'folder nie istnieje albo brak prawa zapisu'));
+
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https');
 row($rows, $https, 'HTTPS', $https ? 'tak' : 'nie – otwórz stronę przez https://');
 

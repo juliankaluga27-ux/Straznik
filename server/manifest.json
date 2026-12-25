@@ -1,18 +1,29 @@
 {
-  "version": "1.17.0",
+  "version": "1.18.0",
   "date": "2026-12-25",
   "minPhp": "7.0",
   "changes": [
-    "Wiadomości do dziecka: tylko pokaż albo na cały ekran (OK po 5 s)",
-    "Czat dziecka z adminem i opiekunem"
+    "Czat na żywo: „pisze…”, ✓✓, zdjęcia, nagrania i osobny wątek rodziców",
+    "Polecenia docierają na iPada w kilka sekund (z usługą na VPS)",
+    "Karta „Na żywo”: aplikacja, pozostały czas, bateria, Wi-Fi",
+    "Powiadomienia: telefon, Telegram i ntfy",
+    "Alarm, gdy iPad zniknie i gdy wróci"
   ],
   "files": {
-    ".htaccess": "e5aaf311afb125745d9db04617d7d837a2655b296cc4ad03fa6ce249ce111bba",
-    "INSTRUKCJA.txt": "0dbf68d42655c9a10f2d92ed1afa72e36a1d79db721fdd6626615ba765c8de96",
-    "api.php": "69ddb839e8d93c0bd6bf86b1c3c9349f91d982b93f9456606f1881e839b5e25c",
-    "check.php": "8c4b23019681513a2474b6b7cb89ee0b66029136fd821fda476ffbe0588b94a0",
-    "config.example.php": "9d626e18dd4514c1cf8408f93f10c5e5414e1198d2b93c0a11463298b93096ac",
-    "index.html": "91c391206f1b23941bb381366d0f51bc39f6c695b018ad09fc37d8fe97a47b05",
-    "lib.php": "1ae44fd8bec29ad7d943215169f226c3c3e77701d88d46368c017e43b5c1bce2"
+    ".htaccess": "c28c44fb2a1cc88dfa233ab3e57c39380579a4f1ef670c25dd97efaf8967c726",
+    "INSTRUKCJA.txt": "a7d37f45aece1d52b0a2937aaead98719348e05ae46c98d1ac2dfef49dc0da6f",
+    "api.php": "77b27ab066c00d174eb86fadd1184589f2fd13af85e8149372d97976c01f3df7",
+    "check.php": "a5bc4bd20055f4984a0bb0ca6cac94a8bc6390b6f0f1d131bda39a4b3b1d0ec6",
+    "config.example.php": "db3c1b36908f58329f4c12d1401a445b3bd9f64516f991b5f064f9b3b37d2c27",
+    "icon-180.png": "5f04c94224cfe4ebc43dc1c6cb2198df9a7aaa70dcdaf86ce7909c729a44f243",
+    "icon-192.png": "72abca24f664428ee8f637e987c1a6aa21432529ec538da8eb530917ff5c9a0e",
+    "icon-512.png": "8372deb12653f474675fa797668c7140c8cebc51817c976bbc37f52c58ba9693",
+    "index.html": "989bda63f4b1779061e9a236b2f2e25af8699e1daefd843ed39a9b2ab939bbd1",
+    "lib.php": "fed996151e0f14d36d3e209424da4e00fef561ba9a781548629fb6d058740ac4",
+    "lib_live.php": "c41708b6ab88d064e09af503736a21163a20cf7d44028be9f5cac124afd144fe",
+    "manifest.webmanifest": "544547fa4fd832613879be432d75177f089de9b5dd95d7e112eb7f9c3f6f367c",
+    "media.php": "1377b0038d6ce0075ae1217203947c34eed5a46c72e93caa3737d36aa53cca7f",
+    "sw.js": "32b8688fc0123a93274dd35533f8ef38d6b11dbd357e6018d93f4e34f70ccf56",
+    "tg.php": "1e9501785a54276786ca848758eeba7965c370a7097fa07ac2a1894f305fcbbf"
   }
 }
