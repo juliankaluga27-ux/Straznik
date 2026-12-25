@@ -29,6 +29,8 @@
 - (id)dataTaskWithRequest:(NSURLRequest *)r;
 - (void)resume;
 @end
+#import <SystemConfiguration/SystemConfiguration.h>
+#include <netinet/in.h>
 
 static NSString *gServerBase; // adres panelu (do wysyłania zdjęć), ustawiany przy synchronizacji
 #import <objc/message.h>
@@ -1520,6 +1522,7 @@ static void SZPlayAlarm(void);
 static void SZShowMessage(NSString *text, NSString *from);
 static void SZNotice(NSString *text, NSString *from);
 static void SZChatFromServer(NSDictionary *r);
+static BOOL gLiveServer; // serwer ma usługę „na żywo” (mówi o tym odpowiedź synchronizacji)
 
 static void SZSync(void) {
     if (gSyncing) return;
@@ -1590,6 +1593,7 @@ static void SZSync(void) {
             SZCydiaSyncOK();
             SZExtrasSyncOK();
             SZChatFromServer(r);
+            gLiveServer = SZBool(r[@"liveOn"], NO);
             SZProcessCommands();
             SZWriteStatus(nil);
         });
@@ -2650,25 +2654,154 @@ static void SZTamperTick(void) {
 
 #pragma mark Dane do synchronizacji (podgląd, lokalizacja, alarmy)
 
-static void SZAddExtrasToSync(NSMutableDictionary *body) {
+static BOOL SZOnWifi(void);
+
+// Co się teraz dzieje na iPadzie: aplikacja, osoba, ile czasu zostało, bateria, Wi-Fi.
+static NSDictionary *SZLiveInfo(void) {
     SpringBoard *sb = (SpringBoard *)[UIApplication sharedApplication];
     SBApplication *front = [sb respondsToSelector:@selector(_accessibilityFrontMostApplication)] ? [sb _accessibilityFrontMostApplication] : nil;
     NSString *bid = [front bundleIdentifier];
+    id lsm = [%c(SBLockScreenManager) sharedInstance];
+    BOOL locked = [lsm respondsToSelector:@selector(isUILocked)] && [lsm isUILocked];
     NSMutableDictionary *live = [NSMutableDictionary dictionary];
     live[@"at"] = @(floor(SZNowUnix()));
-    if (bid) { live[@"bid"] = bid; live[@"app"] = SZAppName(bid); }
+    live[@"locked"] = @(locked);
+    live[@"admin"] = @(gAdminMode);
+    live[@"wifi"] = @(SZOnWifi());
+    if (locked) live[@"app"] = @"Ekran zablokowany";
+    else if (bid) { live[@"bid"] = bid; live[@"app"] = SZAppName(bid) ?: bid; }
     else live[@"app"] = @"Ekran główny";
     UIDevice *dv = [UIDevice currentDevice];
     dv.batteryMonitoringEnabled = YES;
     if (dv.batteryLevel >= 0) live[@"battery"] = @((int)(dv.batteryLevel * 100));
-    NSString *who = bid ? SZSessionWho(bid) : nil;
-    if (who) live[@"who"] = SZPersonName(gConfig, who);
-    body[@"live"] = live;
+    live[@"charging"] = @(dv.batteryState == UIDeviceBatteryStateCharging || dv.batteryState == UIDeviceBatteryStateFull);
+    if (bid && !locked) {
+        NSString *who = SZSessionWho(bid);
+        NSString *name = who ? SZPersonName(gConfig, who) : nil;
+        if (name) live[@"who"] = name;
+        double left = gAdminMode ? -1 : SZRemaining(bid, SZSessionLevel(bid, bid), who);
+        if (left >= 0) live[@"left"] = @((int)left);
+    }
+    return live;
+}
+
+static void SZAddExtrasToSync(NSMutableDictionary *body) {
+    body[@"live"] = SZLiveInfo();
     if (gLoc.last) body[@"location"] = gLoc.last;
     if (gAlerts[@"list"]) body[@"alerts"] = gAlerts[@"list"];
 }
 static void SZExtrasSyncOK(void) {
     if (gAlerts[@"list"]) { [gAlerts removeObjectForKey:@"list"]; [[NSFileManager defaultManager] removeItemAtPath:SZ_ALERTS_PATH error:NULL]; }
+}
+
+#pragma mark - Połączenie na żywo (1.18)
+
+// iPad trzyma jedno długie zapytanie do serwera. Serwer odpowiada od razu, gdy jest polecenie, wiadomość albo zmiana ustawień –
+// wtedy robimy zwykłą synchronizację. Bez usługi na serwerze zostaje synchronizacja co kilka minut.
+static NSURLSession *gLiveSession;
+static BOOL gPolling, gWatching, gStateBusy;
+static double gPollNext, gPollDelay = 5, gStateAt;   // czas pracy systemu (nie zegar – ten można przestawić)
+static NSInteger gWokeRev = -1, gWokeChat = -1;      // przy jakim stanie serwer ostatnio nas obudził
+
+static BOOL SZOnWifi(void) {
+    static SCNetworkReachabilityRef ref;
+    if (!ref) {
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_len = sizeof(a);
+        a.sin_family = AF_INET;
+        ref = SCNetworkReachabilityCreateWithAddress(NULL, (const struct sockaddr *)&a);
+    }
+    SCNetworkReachabilityFlags f = 0;
+    if (!ref || !SCNetworkReachabilityGetFlags(ref, &f)) return NO;
+    return (f & kSCNetworkReachabilityFlagsReachable) && !(f & kSCNetworkReachabilityFlagsConnectionRequired) && !(f & kSCNetworkReachabilityFlagsIsWWAN);
+}
+
+// Bez Wi-Fi, przy oszczędzaniu baterii i poniżej 10% (bez ładowarki) nie trzymamy połączenia.
+static BOOL SZLiveAllowed(void) {
+    if (!SZOnWifi()) return NO;
+    NSProcessInfo *pi = [NSProcessInfo processInfo];
+    SEL low = NSSelectorFromString(@"isLowPowerModeEnabled");
+    if ([pi respondsToSelector:low] && ((BOOL (*)(id, SEL))objc_msgSend)(pi, low)) return NO;
+    UIDevice *dv = [UIDevice currentDevice];
+    dv.batteryMonitoringEnabled = YES;
+    return !(dv.batteryLevel >= 0 && dv.batteryLevel < 0.10f && dv.batteryState == UIDeviceBatteryStateUnplugged);
+}
+
+static NSMutableURLRequest *SZLiveRequest(NSString *path, NSInteger *rev, NSInteger *chat) {
+    NSDictionary *remote = [NSDictionary dictionaryWithContentsOfFile:SZ_REMOTE_PATH];
+    NSString *device = remote[@"device"], *token = remote[@"token"];
+    if (!SZBool(remote[@"enabled"], NO) || !gServerBase.length || ![device isKindOfClass:[NSString class]] || ![token isKindOfClass:[NSString class]]) return nil;
+    NSString *u = [NSString stringWithFormat:@"%@/live/%@?device=%@", gServerBase, path, device];
+    if (rev) {
+        *rev = SZInt(gConfig[@"rev"], 0);
+        *chat = SZInt([NSDictionary dictionaryWithContentsOfFile:SZ_CHAT_PATH][@"seen"], 0);
+        u = [u stringByAppendingFormat:@"&rev=%ld&chat=%ld&watch=%d", (long)*rev, (long)*chat, gWatching ? 1 : 0];
+    }
+    NSURL *url = [NSURL URLWithString:u];
+    if (!url) return nil;
+    if (!gLiveSession) {
+        NSURLSessionConfiguration *c = [NSClassFromString(@"NSURLSessionConfiguration") ephemeralSessionConfiguration];
+        c.timeoutIntervalForRequest = 75;
+        c.timeoutIntervalForResource = 90;
+        c.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        gLiveSession = [NSClassFromString(@"NSURLSession") sessionWithConfiguration:c delegate:[SZSyncDelegate new] delegateQueue:nil];
+    }
+    NSMutableURLRequest *req = [NSClassFromString(@"NSMutableURLRequest") requestWithURL:url];
+    [req setValue:token forHTTPHeaderField:@"X-SZ-Token"]; // w nagłówku, żeby nie trafiał do logów serwera
+    [req setValue:[@"Straznik/" stringByAppendingString:SZ_VERSION] forHTTPHeaderField:@"User-Agent"];
+    return req;
+}
+
+static void SZLiveSend(NSURLRequest *req, void (^done)(NSDictionary *r)) {
+    [[gLiveSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSDictionary *r = data && !err ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        BOOL ok = [r isKindOfClass:[NSDictionary class]] && SZBool(r[@"ok"], NO);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(ok ? r : nil); });
+    }] resume];
+}
+
+static void SZPollFailed(double now) {
+    gWatching = NO;
+    gPollNext = now + gPollDelay;
+    gPollDelay = MIN(60, gPollDelay * 2); // 5, 10, 20, 40, 60 s
+}
+
+static void SZLiveTick(void) {
+    if (!gLiveServer) return;
+    double now = [[NSProcessInfo processInfo] systemUptime];
+    // Ktoś ma otwarty panel: co 5 s wysyłamy, co jest na ekranie. Gdy przestanie patrzeć, serwer odpowie watch = NO.
+    if (gWatching && !gStateBusy && now - gStateAt >= 5) {
+        gStateAt = now;
+        NSMutableURLRequest *req = SZLiveRequest(@"state", NULL, NULL);
+        NSData *json = req ? [NSJSONSerialization dataWithJSONObject:SZLiveInfo() options:0 error:NULL] : nil;
+        if (json) {
+            req.HTTPMethod = @"POST";
+            req.HTTPBody = json;
+            req.timeoutInterval = 15;
+            [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+            gStateBusy = YES;
+            SZLiveSend(req, ^(NSDictionary *r) { gStateBusy = NO; if (!SZBool(r[@"watch"], NO)) gWatching = NO; });
+        }
+    }
+    if (gPolling || gSyncing || gLastSync == 0 || now < gPollNext) return;
+    if (!SZLiveAllowed()) { gWatching = NO; gPollNext = now + 10; return; }
+    NSInteger rev = 0, chat = 0;
+    NSMutableURLRequest *req = SZLiveRequest(@"poll", &rev, &chat);
+    if (!req) { gPollNext = now + 60; return; }
+    gPolling = YES;
+    SZLiveSend(req, ^(NSDictionary *r) {
+        double t = [[NSProcessInfo processInfo] systemUptime];
+        gPolling = NO;
+        if (!r) { SZPollFailed(t); return; }
+        gWatching = SZBool(r[@"watch"], NO);
+        if (!SZBool(r[@"sync"], NO)) { gPollDelay = 5; gPollNext = t + 1; return; }
+        gLastSync = 0; // zsynchronizuj przy najbliższym tyknięciu (do 1 s)
+        if (rev == gWokeRev && chat == gWokeChat) { SZPollFailed(t); return; } // poprzednia synchronizacja nic nie dała – nie kręć się w kółko
+        gWokeRev = rev; gWokeChat = chat;
+        gPollDelay = 5;
+        gPollNext = t + 1;
+    });
 }
 
 #pragma mark - Nagrody za naukę (integracja ze Skokiem)
@@ -2862,13 +2995,18 @@ static void SZTick(void) {
     double interval = SZSyncInterval(gConfig);
     if (gChatHotUntil > now) interval = MIN(interval, 60); // trwa rozmowa na czacie
     if (now - gLastSync > interval) SZSync();
+    SZLiveTick();
+    {
+        // Kilka poleceń naraz: kolejne po 12 s (żeby napisy się nie zasłaniały), a nie dopiero po pół minuty.
+        static double lastCmdCheck;
+        if (fabs(now - lastCmdCheck) > 12) { lastCmdCheck = now; SZProcessCommands(); }
+    }
     {
         static double lastCydiaCheck;
         if (now - lastCydiaCheck > 30) {
             lastCydiaCheck = now;
             id sbApp = [UIApplication sharedApplication];
             SBApplication *front = [sbApp respondsToSelector:@selector(_accessibilityFrontMostApplication)] ? [sbApp _accessibilityFrontMostApplication] : nil;
-            SZProcessCommands();
             SZAutoUpdateTick(locked || !front);
             SZLocationUpdate();
             SZTamperTick();
