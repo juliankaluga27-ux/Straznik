@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Strażnik – panel admina</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#26785a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Strażnik">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%2326785a%22/%3E%3Cpath d=%22M16 5l9 3v8c0 6-4 10-9 12-5-2-9-6-9-12V8z%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <style>
   :root { --bg:#f3f5f4; --card:#fff; --ink:#1d2421; --muted:#66706b; --line:#dde3e0; --acc:#26785a; --acc2:#e8f3ee; --bad:#b4382c; }
@@ -85,6 +90,18 @@
   .bubble small { display:block; font-size:11px; opacity:.7; margin-bottom:2px; }
   .bubble.mine { align-self:flex-end; background:var(--acc); color:#fff; }
   .bubble.theirs { align-self:flex-start; background:rgba(127,127,127,.2); }
+  .bubble img { display:block; max-width:100%; max-height:260px; border-radius:10px; margin-top:4px; }
+  .bubble audio { display:block; width:230px; max-width:100%; margin-top:4px; }
+  .bubble .tick { font-size:12px; opacity:.85; margin-left:6px; white-space:nowrap; }
+  .typing { min-height:20px; font-size:14px; color:var(--muted); font-style:italic; }
+  .threads { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  .threads button.on { background:var(--acc2); border-color:var(--acc); color:var(--acc); font-weight:600; }
+  .compose { display:flex; flex-wrap:wrap; gap:6px; } .compose input[type=text] { flex:1; min-width:150px; }
+  .rec { color:var(--bad); font-weight:600; align-self:center; }
+  .liveapp { font-size:20px; font-weight:700; } .livefacts { display:flex; flex-wrap:wrap; gap:6px 14px; margin:6px 0; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:#aaa; margin-right:6px; } .dot.on { background:#2b8a3e; }
+  .grid { width:100%; border-collapse:collapse; } .grid th { font-size:13px; font-weight:600; color:var(--muted); } .grid td, .grid th { padding:6px 4px; text-align:center; border-top:1px solid var(--line); } .grid td:first-child { text-align:left; }
+  .topic { overflow-wrap:anywhere; font-family:ui-monospace,Menlo,monospace; user-select:all; -webkit-user-select:all; }
   .sched { overflow-x:auto; margin:8px 0; }
   .sched table { border-collapse:collapse; font-size:10px; }
   .sched th { font-weight:400; color:var(--muted); padding:1px 2px; }
@@ -128,7 +145,8 @@
   #game.show { display:flex; }
   #game canvas { background:linear-gradient(#10204a,#1d3b6e); border-radius:14px; max-width:96vw; max-height:70vh; touch-action:none; }
   #game .gbar { display:flex; gap:16px; align-items:center; margin:10px; font-size:18px; }
-  #game button { background:#1f2b48; color:#fff; border:1px solid #33456e; } --card:#172033; --ink:#e6ecf7; --muted:#9aa6bd; --line:#26324a; --acc:#6c8cff; --acc2:#1f2b48; }
+  #game button { background:#1f2b48; color:#fff; border:1px solid #33456e; }
+  body.night { --bg:#0f1626; --card:#172033; --ink:#e6ecf7; --muted:#9aa6bd; --line:#26324a; --acc:#6c8cff; --acc2:#1f2b48; }
   body.night header { background:#121a2b; }
   body.night input, body.night select, body.night button { background:#1c2740; color:var(--ink); border-color:var(--line); }
   body.night button.primary { background:var(--acc); color:#fff; }
@@ -185,20 +203,27 @@
         window.webkit.messageHandlers.straznik.postMessage({ id: id, body: body });
       });
     }
-    return fetch(API, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Straznik' }, body: JSON.stringify(body) })
-      .then(function (r) {
-        return r.text().then(function (t) {
-          var j;
-          try { j = JSON.parse(t); } catch (e) {
-            // Serwer odesłał coś innego niż dane panelu (np. błąd PHP albo stronę hostingu) – pokaż początek odpowiedzi.
-            var plain = t.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-            j = { ok: false, error: 'Serwer nie odesłał danych panelu (kod ' + r.status + '). Otwórz w przeglądarce check.php w tym samym folderze. Odpowiedź serwera: ' + (plain.slice(0, 200) || '(pusta)') };
-          }
-          j._status = r.status; return j;
-        });
-      })
-      .catch(function () { return { ok: false, error: 'Brak połączenia z serwerem.' }; });
+    return post(API, body);
+  }
+  // XMLHttpRequest zamiast fetch: Safari na iPadzie z iOS 9 nie zna fetch.
+  function post(url, body, raw) {
+    return new Promise(function (resolve) {
+      var x = new XMLHttpRequest();
+      x.open('POST', url, true);
+      x.setRequestHeader('Content-Type', raw ? 'application/octet-stream' : 'application/json');
+      x.setRequestHeader('X-Requested-With', 'Straznik');
+      x.onload = function () {
+        var j;
+        try { j = JSON.parse(x.responseText); } catch (e) {
+          // Serwer odesłał coś innego niż dane panelu (np. błąd PHP albo stronę hostingu) – pokaż początek odpowiedzi.
+          var plain = x.responseText.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          j = { ok: false, error: 'Serwer nie odesłał danych panelu (kod ' + x.status + '). Otwórz w przeglądarce check.php w tym samym folderze. Odpowiedź serwera: ' + (plain.slice(0, 200) || '(pusta)') };
+        }
+        j._status = x.status; resolve(j);
+      };
+      x.onerror = x.onabort = function () { resolve({ ok: false, error: 'Brak połączenia z serwerem.' }); };
+      x.send(raw || JSON.stringify(body));
+    });
   }
   function int(v, d) { var n = parseInt(v, 10); return isNaN(n) ? d : n; }
   function fmt(min) { min = Math.max(0, Math.floor(min)); if (min < 60) return min + ' min'; return Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : ''); }
@@ -227,6 +252,74 @@
   function appList() { var a = S.data.apps || {}; return Object.keys(a).map(function (k) { return a[k]; }); }
   function markDirty() { S.dirty = true; $('savebar').classList.add('show'); }
   function confirmLeave() { return !S.dirty || confirm('Odrzucić niezapisane zmiany?'); }
+
+  // ---------- połączenie na żywo (usługa live/; bez niej zostaje odpytywanie) ----------
+  // Kolejność: WebSocket → SSE (EventSource) → nic (czat odpytuje co 4 s jak dawniej).
+  var F = { live: false, media: false, push: '' };
+  var LIVE = (function () {
+    var L = { ok: false }, key = '', q = '', ws = null, es = null, cid = '', timer = null, wait = 2, wsBad = false, wantWatch = false, subs = [];
+    var base = location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '') + 'live/';
+    function set(on) { if (L.ok === on) return; L.ok = on; if (on) { wait = 2; if (wantWatch) out({ t: 'watch', on: true }); } emit({ t: on ? 'up' : 'down' }); }
+    function emit(m) { subs.slice().forEach(function (f) { try { f(m); } catch (e) {} }); }
+    function got(text) { var m; try { m = JSON.parse(text); } catch (e) { return; } if (m.t === 'hello') { cid = m.cid; set(true); return; } emit(m); }
+    function close() {
+      clearTimeout(timer); cid = '';
+      if (ws) { var w = ws; ws = null; w.onclose = w.onmessage = w.onerror = null; try { w.close(); } catch (e) {} }
+      if (es) { es.close(); es = null; }
+    }
+    function again() { close(); set(false); if (!key) return; timer = setTimeout(open, wait * 1000); wait = Math.min(60, wait * 2); }
+    function openSSE() {
+      if (!window.EventSource) { again(); return; }
+      es = new EventSource(base + 'sse' + q);
+      es.onmessage = function (e) { got(e.data); };
+      es.onerror = function () { wsBad = false; again(); };
+    }
+    function open() {
+      close();
+      if (!key) return;
+      if (!window.WebSocket || wsBad) { openSSE(); return; }
+      var opened = false, w;
+      function failed() { if (ws !== w) return; if (!opened) wsBad = true; if (!opened && window.EventSource) { close(); openSSE(); } else again(); }
+      try { w = ws = new WebSocket(base.replace(/^http/, 'ws') + 'ws' + q); } catch (e) { wsBad = true; openSSE(); return; }
+      w.onmessage = function (e) { opened = true; got(e.data); };
+      w.onclose = failed;
+      timer = setTimeout(function () { if (!opened) failed(); }, 6000);
+    }
+    function out(m) {
+      if (!L.ok) return;
+      if (ws) { try { ws.send(JSON.stringify(m)); } catch (e) {} return; }
+      m.cid = cid; post(base + 'send', m);
+    }
+    L.start = function (as, device) {
+      if (NATIVE || !F.live) return;
+      var k = as + ':' + (device || ''); if (k === key) return;
+      key = k; q = '?as=' + as + '&device=' + encodeURIComponent(device || ''); wait = 2; wsBad = false; set(false); open();
+    };
+    L.stop = function () { key = ''; wantWatch = false; close(); set(false); };
+    L.watch = function (on) { if (on === wantWatch) return; wantWatch = on; out({ t: 'watch', on: on }); };
+    var lastTyped = 0;
+    L.typing = function (thread, kid) { var n = Date.now(); if (n - lastTyped < 2000) return; lastTyped = n; out({ t: 'typing', thread: thread, kid: kid }); };
+    L.sent = function () { lastTyped = 0; };
+    L.on = function (f) { subs.push(f); };
+    L.off = function (f) { subs = subs.filter(function (x) { return x !== f; }); };
+    return L;
+  })();
+  function soon() { return F.live ? 'pojawi się za chwilę' : 'pojawi się po synchronizacji iPada'; }
+  function busyTyping() { var a = document.activeElement; return S.dirty || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && a.type !== 'radio') || !!document.querySelector('.rec'); }
+  // Zmiana ustawień gdzie indziej (iPad, drugi rodzic, prośba dziecka): odśwież, ale nigdy nie kasuj tego, co ktoś właśnie pisze.
+  var autoT = null;
+  LIVE.on(function (m) {
+    if (m.t === 'live') { if (S.data) { S.data.live = m.live; S.liveAt = Date.now(); drawLive(); } return; }
+    if (m.t === 'chat' || m.t === 'read') { clearTimeout(S.unreadT); S.unreadT = setTimeout(loadUnread, 600); return; }
+    if (m.t !== 'config' || (S.screen === 'device' && m.rev && m.rev <= S.rev)) return;
+    clearTimeout(autoT);
+    autoT = setTimeout(function () {
+      if (busyTyping() || document.querySelector('.chat')) { if (S.screen === 'device' || S.screen === 'guardian') $('refreshBtn').textContent = 'Odśwież •'; return; }
+      if (S.screen === 'device') refresh(); else if (S.screen === 'guardian') guardianRefresh();
+    }, 900);
+  });
+  document.addEventListener('visibilitychange', function () { LIVE.watch(!!$('liveBox') && !document.hidden); });
+  setInterval(function () { if ($('liveBox')) drawLive(); }, 5000);
 
   // ---------- osoby, odznaki, urodziny ----------
   function people(cfg, rank) {
@@ -484,9 +577,29 @@
   })();
 
   // ================= konto =================
+  // Kliknięte powiadomienie otwiera panel z adresem ?go=chat|req|watch&d=KOD&th=wątek&kid=dziecko.
+  var GO = null;
+  function readGo(search) {
+    var o = {}; String(search || '').replace(/^[^?]*\?/, '').split('&').forEach(function (x) { var i = x.indexOf('='); if (i > 0) o[x.slice(0, i)] = decodeURIComponent(x.slice(i + 1)); });
+    GO = /^(chat|req|watch|home)$/.test(o.go || '') ? o : null;
+    if (GO && GO.go === 'chat') S.thread = GO.th === 'staff' ? 'staff' : (GO.kid || '');
+  }
+  function goTab() { if (!GO) return; S.tab = { chat: 'msgs', req: 'requests', watch: 'watch', home: S.tab }[GO.go]; GO = null; }
+  if (!NATIVE) {
+    readGo(location.search);
+    if (GO && history.replaceState) history.replaceState(null, '', location.pathname);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+      navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.go && confirmLeave()) { S.dirty = false; readGo(e.data.go); start(); } });
+    }
+  }
   function start() {
     snowfall(null);
     if (NATIVE) { nativeLock(); return; }
+    if (!start.f) { // co jest włączone na serwerze; starszy serwer nie zna tej akcji i nic się nie zmienia
+      call({ action: 'features' }).then(function (r) { start.f = true; if (r.ok) F = { live: !!r.live, media: !!r.media, push: r.push || '' }; start(); });
+      return;
+    }
     call({ action: 'me' }).then(function (r) {
       if (!r.ok) { main.innerHTML = '<div class="card err">' + esc(r.error) + '</div>'; return; }
       S.me = r;
@@ -498,6 +611,7 @@
         });
         return;
       }
+      if (GO && GO.d && r.devices.some(function (d) { return d.code === GO.d; })) { openDevice(GO.d); return; }
       if (S.device && r.devices.some(function (d) { return d.code === S.device; })) openDevice(S.device);
       else if (r.devices.length === 1) openDevice(r.devices[0].code);
       else showDevices();
@@ -534,6 +648,8 @@
     $('refreshBtn').classList.add('hidden');
     $('status').textContent = '';
     S.dirty = false; $('savebar').classList.remove('show');
+    if (S.screen !== 'guardian' && S.screen !== 'child') LIVE.stop();
+    LIVE.watch(false);
   }
 
   // Jedno miejsce logowania: kod urządzenia + kod (admin, opiekun albo dziecko – rozpoznaje się samo).
@@ -583,7 +699,8 @@
     $('asAdmin').onclick = function () { S.deviceAdmin = true; openDevice(r.device); };
     Array.prototype.forEach.call(main.querySelectorAll('[data-asg]'), function (b) {
       b.onclick = function () {
-        call({ action: 'aasguardian', device: r.device, pid: b.getAttribute('data-asg') }).then(function (x) {
+        // Telefon przechodzi do opiekuna – nie może dalej dostawać powiadomień admina.
+        pushDrop('admin', r.device).then(function () { return call({ action: 'aasguardian', device: r.device, pid: b.getAttribute('data-asg') }); }).then(function (x) {
           if (!x.ok) { toast(x.error); return; }
           guardianRefresh();
         });
@@ -633,7 +750,8 @@
     }).join('');
     h += '</div><div class="card"><h2>💬 Czat z rodzicami</h2>' + chatHtml('cm') + '</div><p><button id="cLogout">Wyloguj</button></p>';
     main.innerHTML = h;
-    bindChat('cm', { as: 'child', kid: function () { return ''; } });
+    LIVE.start('child');
+    bindChat('cm', { as: 'child', kids: [] });
     Array.prototype.forEach.call(main.querySelectorAll('[data-done]'), function (b) {
       b.onclick = function () {
         b.disabled = true;
@@ -670,10 +788,10 @@
 
   // Agent aktualizacji (update.php): stan, sprawdzanie, aktualizacja, przywracanie.
   function agent(body) {
-    return fetch('update.php', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Straznik' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.text().then(function (t) { try { return JSON.parse(t); } catch (e) { return { ok: false, error: r.status === 404 ? 'Brak pliku update.php na serwerze.' : 'Agent nie odpowiada poprawnie (kod ' + r.status + ').' }; } }); })
-      .catch(function () { return { ok: false, error: 'Brak połączenia z serwerem.' }; });
+    return post('update.php', body).then(function (r) {
+      if (r._status === 404) r.error = 'Brak pliku update.php na serwerze.';
+      return r;
+    });
   }
   var RESULTS = { updated: 'zaktualizowano', rolled_back: 'wycofano po nieudanym teście', failed: 'nie udało się', rollback: 'przywrócono ręcznie', skipped: 'pominięto' };
   function updatesCard(action, extra) {
@@ -865,13 +983,17 @@
       }).join('') + '</div>';
     }
     if (perms.canMessage) h += msgCardHtml(people(cfg, 1), 'gm', true);
+    if (!NATIVE) h += '<div id="nfBox"></div>';
     h += '<div class="card"><button id="gOut">' + (NATIVE ? 'Zablokuj' : 'Wyloguj') + '</button></div>';
     main.innerHTML = h;
+    $('refreshBtn').textContent = 'Odśwież';
+    LIVE.start('guardian');
     if (perms.canMessage) bindChat('gm', {
-      as: 'guardian',
-      kid: function () { var k = people(cfg, 1); return $('gmKid') ? $('gmKid').value : (k[0] ? k[0].id : ''); },
+      as: 'guardian', kids: people(cfg, 1),
       notice: function (kind, t) { call({ action: 'gmessage', kind: kind, text: t }).then(function (r) { toast(r.ok ? r.msg : r.error); }); }
     }); else stopChat();
+    if (!NATIVE) notifyCard($('nfBox'), 'guardian');
+    if (GO) { var target = GO.go === 'chat' && $('gmChat'); GO = null; if (target) target.scrollIntoView(); else window.scrollTo(0, 0); }
 
     function act(body, okMsg) {
       call(body).then(function (r) { toast(r.ok ? (r.msg || okMsg) : r.error); if (r.ok) guardianRefresh(); });
@@ -925,6 +1047,8 @@
       S.data = norm(r);
       S.cfg = norm(JSON.parse(JSON.stringify(r.config || {})));
       S.rev = r.rev; S.newPins = {}; S.dirty = false;
+      S.liveAt = r.live && r.live.at ? Date.now() - Math.max(0, r.now - r.live.at) * 1000 : 0;
+      goTab(); LIVE.start('admin', S.device); $('refreshBtn').textContent = 'Odśwież';
       snowfall(S.cfg);
       $('savebar').classList.remove('show');
       if (S.deviceAdmin) { $('accountBtn').classList.remove('hidden'); $('accountBtn').textContent = 'Wyloguj'; }
@@ -939,7 +1063,7 @@
   function save() {
     return call({ action: 'save', device: S.device, config: S.cfg, baseRev: S.rev, newPins: S.newPins }).then(function (r) {
       if (!r.ok) { toast(r.error); if (r._status === 409) refresh(); return false; }
-      toast('Zapisano. iPad pobierze zmiany w ciągu minuty.');
+      toast(F.live ? 'Zapisano. iPad dostanie zmiany za chwilę.' : 'Zapisano. iPad pobierze zmiany przy synchronizacji.');
       return refresh().then(function () { return true; });
     });
   }
@@ -970,18 +1094,20 @@
   $('homeBtn').onclick = function () { if (!NATIVE && S.me && S.me.user) showDevices(); };
 
   var TABS = [['quick', 'Szybko'], ['today', 'Dzisiaj'], ['people', 'Osoby'], ['requests', 'Prośby'], ['apps', 'Aplikacje'], ['levels', 'Uprawnienia'], ['general', 'Ogólne'], ['pins', 'Kody'], ['msgs', 'Wiadomości'], ['cydia', 'Cydia'], ['watch', 'Nadzór']];
-  if (NATIVE) TABS.push(['ipad', 'Ten iPad']);
+  TABS.push(NATIVE ? ['ipad', 'Ten iPad'] : ['notify', 'Powiadomienia']);
   function render() {
     main.innerHTML = '<nav id="tabs"></nav><div id="view"></div>';
     var newReq = 0, rq = S.cfg.requests || {};
     Object.keys(rq).forEach(function (k) { if (rq[k].status === 'new') newReq++; });
-    $('tabs').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + (t[0] === 'requests' && newReq ? '<span class="count">' + newReq + '</span>' : '') + '</button>'; }).join('') +
+    $('tabs').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + (t[0] === 'requests' && newReq ? '<span class="count">' + newReq + '</span>' : '') + (t[0] === 'msgs' ? '<span id="unreadAll"></span>' : '') + '</button>'; }).join('') +
       (NATIVE ? '<button id="backBtn">Zablokuj</button>' : '<button id="backBtn">Moje iPady</button>');
     Array.prototype.forEach.call($('tabs').querySelectorAll('[data-tab]'), function (b) {
       b.onclick = function () { S.tab = b.getAttribute('data-tab'); render(); };
     });
     $('backBtn').onclick = NATIVE ? function () { if (confirmLeave()) call({ action: 'lock' }).then(function () { S.dirty = false; nativeLock(); }); } : showDevices;
-    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia, watch: viewWatch, msgs: viewMsgs })[S.tab]($('view'));
+    ({ quick: viewQuick, today: viewToday, people: viewPeople, requests: viewRequests, apps: viewApps, levels: viewLevels, general: viewGeneral, pins: viewPins, ipad: viewIpad, cydia: viewCydia, watch: viewWatch, msgs: viewMsgs, notify: function (v) { v.innerHTML = '<div id="nfBox"></div>'; notifyCard($('nfBox'), 'admin'); } })[S.tab]($('view'));
+    LIVE.watch(!!$('liveBox') && !document.hidden);
+    drawUnread(); loadUnread();
   }
 
   function bind(root) {
@@ -1124,7 +1250,7 @@
     var u = usage();
     var cb = (S.cfg.bonus && S.cfg.bonus.day === today()) ? S.cfg.bonus : {};
     var blk = dayBlockToday(S.cfg);
-    var h = birthdayBanner(S.cfg) + factCard(S.cfg) +
+    var h = birthdayBanner(S.cfg) + (NATIVE ? '' : '<div class="card">' + liveHtml() + '</div>') + factCard(S.cfg) +
       '<div class="card' + (blk.all ? ' blockall' : '') + '"><div class="usage"><div style="flex:1"><b>⛔ Cały iPad na dziś</b><div class="muted">' +
       (blk.all ? 'Zablokowany – działają tylko telefon, FaceTime, Ustawienia i Strażnik; reszta wymaga kodu opiekuna lub admina.' : 'Blokada wszystkich aplikacji do końca dnia.') + '</div></div>' +
       '<button class="' + (blk.all ? 'primary' : 'danger') + '" id="blkAll">' + (blk.all ? 'Odblokuj' : 'Zablokuj') + '</button></div></div>' +
@@ -1409,7 +1535,7 @@
     ids.forEach(function (id) {
       var r = rq[id];
       var what = r.child ? (r.kind === 'time' ? '<b>+' + int(r.minutes, 0) + ' min</b> na „' + esc(appName(r.bid)) + '”' : 'dostęp do „' + esc(appName(r.bid)) + '” (kodem dziecka)')
-        : r.kind === 'level' ? '„' + appName(r.bid) + '” ma wymagać: <b>' + LV[int(r.level, 0)] + '</b>'
+        : r.kind === 'level' ? '„' + esc(appName(r.bid)) + '” ma wymagać: <b>' + LV[int(r.level, 0)] + '</b>'
         : r.kind === 'time' ? '<b>+' + int(r.minutes, 0) + ' min</b>' + (r.bid ? ' dla „' + esc(appName(r.bid)) + '”' : '') + (r.pid && S.cfg.people[r.pid] ? ' dla: ' + esc(S.cfg.people[r.pid].name) : '')
         : 'Inna sprawa';
       var who = esc(r.byName || 'Opiekun') + (r.child ? ' 🙋 (dziecko' + (r.to === 'guardians' ? ', do opiekunów' : '') + (r.forwardedBy ? ', przekazał(a) ' + esc(r.forwardedBy) : '') + ')' : '');
@@ -1635,94 +1761,297 @@
   // ---------- Wiadomości do dziecka i czat ----------
   // Komunikat: „notice” – pasek u góry (tylko pokaż), „message” – cały ekran, OK po 5 s.
   function msgCardHtml(kids, p, canNotice) {
-    var sel = kids.length > 1 ? '<label class="row"><span>Dziecko</span><select id="' + p + 'Kid">' +
-      kids.map(function (k) { return '<option value="' + esc(k.id) + '">' + esc(k.p.name) + '</option>'; }).join('') + '</select></label>' : '';
-    var h = '<div class="card"><h2>💬 Wiadomości do dziecka</h2>' + sel;
+    var h = '<div class="card"><h2>💬 Wiadomości do dziecka</h2>';
     if (canNotice) h += '<textarea id="' + p + 'Txt" rows="2" maxlength="200" style="width:100%" placeholder="np. Za 10 minut kolacja!"></textarea>' +
       '<div class="cbtns" style="margin:8px 0"><button id="' + p + 'Notice">📢 Tylko pokaż</button><button class="primary" id="' + p + 'Full">🖥 Na cały ekran (OK po 5 s)</button></div>' +
-      '<p class="muted">„Tylko pokaż” to pasek u góry ekranu iPada, czytany na głos. „Na cały ekran” zasłania iPada dużym napisem – OK da się kliknąć po 5 sekundach. Dotrze przy najbliższej synchronizacji iPada.</p>';
+      '<p class="muted">„Tylko pokaż” to pasek u góry ekranu iPada, czytany na głos. „Na cały ekran” zasłania iPada dużym napisem – OK da się kliknąć po 5 sekundach. Komunikat ' + soon() + '.</p>';
     if (NATIVE) return h + '<p class="muted">Czat z dzieckiem jest w panelu internetowym (multiplicatingkid.pl/guarder).</p></div>';
-    return h + (kids.length ? chatHtml(p) : '<p class="muted">Najpierw dodaj dziecko.</p>') + '</div>';
+    return h + '</div><div class="card"><h2>💬 Czat</h2><div class="threads" id="' + p + 'Threads"></div>' + chatHtml(p) + '</div>';
   }
   function chatHtml(p) {
-    return '<h3>Czat</h3><div class="chat" id="' + p + 'Chat"><p class="muted">Ładowanie…</p></div>' +
-      '<div class="row" style="gap:6px"><input type="text" id="' + p + 'In" maxlength="500" placeholder="Napisz wiadomość…" style="flex:1"><button class="primary" id="' + p + 'Send">Wyślij</button></div>';
+    return '<div class="chat" id="' + p + 'Chat"><p class="muted">Ładowanie…</p></div><div class="typing" id="' + p + 'Typing"></div>' +
+      '<div class="compose" id="' + p + 'Compose"><input type="text" id="' + p + 'In" maxlength="500" placeholder="Napisz wiadomość…">' +
+      (F.media && canPhoto() ? '<button id="' + p + 'Photo" title="Wyślij zdjęcie">📷</button><input type="file" accept="image/*" id="' + p + 'File" class="hidden">' : '') +
+      (F.media && canRecord() ? '<button id="' + p + 'Mic" title="Nagraj wiadomość">🎤</button>' : '') +
+      '<button class="primary" id="' + p + 'Send">Wyślij</button></div><div class="compose hidden" id="' + p + 'Rec"></div>';
   }
-  function stopChat() { if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; } }
-  // opts: { as: 'admin'|'guardian'|'child', device, kid() → pid, notice(kind, text) }
+  // Aplikacja „Strażnik Panel” (telefon) nie ma zgody na aparat – wybór „Zrób zdjęcie” by ją zamknął, więc tam tylko oglądamy.
+  function canPhoto() { var u = navigator.userAgent; return !!(window.FileReader && window.Blob) && !(/AppleWebKit/.test(u) && !/Safari\//.test(u) && navigator.standalone !== true); }
+  function recType() {
+    var t = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+    for (var i = 0; i < t.length; i++) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t[i])) return t[i];
+    return '';
+  }
+  function canRecord() { return !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+  // Zdjęcie zmniejszone do 1600 px JPEG (przy okazji znikają dane o miejscu zrobienia).
+  function shrink(file, done) {
+    var r = new FileReader();
+    r.onerror = function () { done(null); };
+    r.onload = function () {
+      var im = new Image();
+      im.onerror = function () { done(null); };
+      im.onload = function () {
+        var k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+        var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+        var b = atob(c.toDataURL('image/jpeg', 0.82).split(',')[1]), a = new Uint8Array(b.length);
+        for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+        done(new Blob([a], { type: 'image/jpeg' }));
+      };
+      im.src = r.result;
+    };
+    r.readAsDataURL(file);
+  }
+  function mmss(n) { return Math.floor(n / 60) + ':' + ('0' + n % 60).slice(-2); }
+
+  // Nieprzeczytane wiadomości (liczniki na zakładce i przy wątkach).
+  function loadUnread() {
+    if (NATIVE || (S.screen !== 'device' && S.screen !== 'guardian')) return;
+    call({ action: 'chat', op: 'unread', as: S.screen === 'guardian' ? 'guardian' : 'admin', device: S.device }).then(function (r) { if (r.ok && r.unread) { S.unread = r.unread; drawUnread(); } });
+  }
+  function drawUnread() {
+    var u = S.unread || {}, a = $('unreadAll');
+    if (a) a.innerHTML = u.all ? '<span class="count">' + int(u.all, 0) + '</span>' : '';
+    Array.prototype.forEach.call(document.querySelectorAll('[data-unread]'), function (e) {
+      var t = e.getAttribute('data-unread'), n = t === 'staff' ? int(u.staff, 0) : int((u.kids || {})[t], 0);
+      e.innerHTML = n ? '<span class="count">' + n + '</span>' : '';
+    });
+  }
+
+  function stopChat() {
+    clearTimeout(S.chatTimer); S.chatTimer = null;
+    if (S.chatStop) { var f = S.chatStop; S.chatStop = null; f(); }
+  }
+  // opts: { as: 'admin'|'guardian'|'child', device, kids: [{id, p}], notice(kind, text) }
   function bindChat(p, opts) {
     stopChat();
-    var box = $(p + 'Chat'), last = 0, kidNow = opts.kid();
+    var box = $(p + 'Chat'), last = 0, gen = 0, more = false, typT = null, dead = false;
     if (opts.notice && $(p + 'Notice')) {
       var go = function (kind) {
         var t = $(p + 'Txt').value.trim();
         if (!t) return toast('Wpisz treść wiadomości.');
-        opts.notice(kind, t);
         $(p + 'Txt').value = '';
+        opts.notice(kind, t);
       };
       $(p + 'Notice').onclick = function () { go('notice'); };
       $(p + 'Full').onclick = function () { go('message'); };
     }
     if (!box) return;
-    function draw(msgs, reset) {
-      if (reset) { box.innerHTML = ''; last = 0; }
-      if (reset && !msgs.length) { box.innerHTML = '<p class="muted">Jeszcze nie ma wiadomości.</p>'; return; }
-      if (msgs.length && box.querySelector('p.muted')) box.innerHTML = '';
+    var th = ''; // wątek: id dziecka albo 'staff' (rodzice między sobą)
+    if (opts.as !== 'child') {
+      var ids = opts.kids.map(function (k) { return k.id; }).concat(['staff']);
+      var un = S.unread || {}, hot = ids.filter(function (i) { return i === 'staff' ? int(un.staff, 0) : int((un.kids || {})[i], 0); });
+      th = ids.indexOf(S.thread) >= 0 ? S.thread : (hot[0] || ids[0]);
+      $(p + 'Threads').innerHTML = opts.kids.map(function (k) { return '<button data-th="' + esc(k.id) + '">🧒 ' + esc(k.p.name) + '<span data-unread="' + esc(k.id) + '"></span></button>'; }).join('') +
+        '<button data-th="staff">👥 Rodzice<span data-unread="staff"></span></button>';
+      Array.prototype.forEach.call($(p + 'Threads').querySelectorAll('button'), function (b) { b.onclick = function () { th = S.thread = b.getAttribute('data-th'); pick(); load(true); }; });
+    }
+    function pick() {
+      if (opts.as === 'child') return;
+      Array.prototype.forEach.call($(p + 'Threads').querySelectorAll('button'), function (b) { b.className = b.getAttribute('data-th') === th ? 'on' : ''; });
+      $(p + 'In').placeholder = th === 'staff' ? 'Do rodziców (dziecko tego nie widzi)…' : 'Napisz wiadomość…';
+      $(p + 'Typing').textContent = '';
+    }
+    function req(o) { o.action = 'chat'; o.as = opts.as; o.device = opts.device; if (th === 'staff') o.thread = 'staff'; else o.pid = th; return o; }
+    function query() { return '&as=' + opts.as + '&device=' + encodeURIComponent(opts.device || '') + (th === 'staff' ? '&thread=staff' : '&pid=' + encodeURIComponent(th)); }
+    function mineEvent(m) { return opts.as === 'child' || (m.thread === 'staff' ? th === 'staff' : m.kid === th); }
+    function inView() { if (document.hidden) return false; var r = box.getBoundingClientRect(); return r.bottom > 40 && r.top < (window.innerHeight || 600) - 40; }
+    function mediaHtml(m) {
+      if (!m.media) return esc(m.text);
+      var u = 'media.php?id=' + int(m.media.id, 0) + query();
+      if (m.media.kind === 'photo') return '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" alt="zdjęcie"></a>';
+      return '🎤 ' + (m.media.secs ? mmss(int(m.media.secs, 0)) : 'nagranie') + '<audio controls preload="none" src="' + esc(u) + '"></audio>';
+    }
+    function draw(r, reset) {
+      var msgs = arr(r.messages), end = reset || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      if (reset) { box.innerHTML = msgs.length ? '' : '<p class="muted">Jeszcze nie ma wiadomości.</p>'; last = 0; }
       msgs.forEach(function (m) {
         if (m.id <= last) return;
         last = m.id;
-        var mine = opts.as === 'child' ? m.role === 'child' : m.role !== 'child';
+        var none = box.querySelector('p'); if (none) box.removeChild(none);
         var d = document.createElement('div');
-        d.className = 'bubble ' + (mine ? 'mine' : 'theirs');
-        d.innerHTML = '<small>' + esc(m.from_name) + ' · ' + new Date(m.at * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + '</small>' + esc(m.text);
+        d.className = 'bubble ' + (m.mine ? 'mine' : 'theirs');
+        d.innerHTML = '<small>' + esc(m.from_name) + ' · ' + new Date(m.at * 1000).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + '</small>' + mediaHtml(m) +
+          (m.mine ? '<span class="tick" data-id="' + int(m.id, 0) + '" title="Wysłano">✓</span>' : '');
+        var im = d.querySelector('img'); if (im) im.onload = function () { if (end) box.scrollTop = box.scrollHeight; };
         box.appendChild(d);
+        if (!m.mine) $(p + 'Typing').textContent = '';
       });
-      box.scrollTop = box.scrollHeight;
+      Array.prototype.forEach.call(box.querySelectorAll('.tick'), function (t) { if (int(t.getAttribute('data-id'), 0) <= int(r.readTo, 0)) { t.textContent = '✓✓'; t.title = 'Przeczytane'; } });
+      if (msgs.length && end) box.scrollTop = box.scrollHeight;
     }
+    function plan() { clearTimeout(S.chatTimer); if (!dead) S.chatTimer = setTimeout(function () { load(false); }, LIVE.ok ? 30000 : 4000); }
     function load(reset) {
+      if (dead) return;
       if (!document.body.contains(box)) { stopChat(); return; }
-      call({ action: 'chat', as: opts.as, device: opts.device, pid: kidNow, after: reset ? 0 : last }).then(function (r) {
-        if (!r.ok) { if (reset) box.innerHTML = '<p class="err">' + esc(r.error) + '</p>'; return; }
-        draw(arr(r.messages), reset);
+      if (reset) gen++;
+      var g = gen, seen = inView();
+      more = !seen;
+      call(req({ after: reset ? 0 : last, seen: seen })).then(function (r) {
+        if (g !== gen || dead) return;
+        if (r.ok) { draw(r, reset); if (seen && opts.as !== 'child') { clearTimeout(S.unreadT); S.unreadT = setTimeout(loadUnread, 300); } }
+        else if (reset) box.innerHTML = '<p class="err">' + esc(r.error) + '</p>';
+        plan();
       });
     }
     function send() {
-      var t = $(p + 'In').value.trim();
+      var t = $(p + 'In').value.trim(), g = gen;
       if (!t) return;
       $(p + 'Send').disabled = true;
-      call({ action: 'chat', op: 'send', as: opts.as, device: opts.device, pid: kidNow, text: t, after: last }).then(function (r) {
+      call(req({ op: 'send', text: t, after: last })).then(function (r) {
         $(p + 'Send').disabled = false;
         if (!r.ok) { toast(r.error); return; }
-        $(p + 'In').value = '';
-        draw(arr(r.messages), false);
+        $(p + 'In').value = ''; LIVE.sent();
+        if (g === gen) { box.scrollTop = box.scrollHeight; draw(r, false); }
       });
     }
+    function upload(kind, blob, secs) {
+      toast(kind === 'photo' ? 'Wysyłam zdjęcie…' : 'Wysyłam nagranie…');
+      post('media.php?kind=' + kind + '&secs=' + secs + query(), null, blob).then(function (r) { if (r.ok) load(false); else toast(r.error); });
+    }
+    function record() {
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        var type = recType(), rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : {}), parts = [], t0 = Date.now(), keep = false, bar = $(p + 'Rec');
+        bar.innerHTML = '<span class="rec">● 0:00</span><button class="primary" id="' + p + 'RecOk">Wyślij nagranie</button><button id="' + p + 'RecNo">Anuluj</button>';
+        $(p + 'Compose').classList.add('hidden'); bar.classList.remove('hidden');
+        function stop(k) { keep = k; if (rec.state !== 'inactive') rec.stop(); }
+        var iv = setInterval(function () {
+          var n = Math.floor((Date.now() - t0) / 1000), s = bar.querySelector('.rec');
+          if (s) s.textContent = '● ' + mmss(n) + ' / 2:00';
+          if (n >= 120) stop(true); else if (dead || !document.body.contains(box)) stop(false);
+        }, 500);
+        rec.ondataavailable = function (e) { if (e.data && e.data.size) parts.push(e.data); };
+        rec.onstop = function () {
+          clearInterval(iv); stream.getTracks().forEach(function (x) { x.stop(); });
+          bar.innerHTML = ''; bar.classList.add('hidden'); if ($(p + 'Compose')) $(p + 'Compose').classList.remove('hidden');
+          var secs = Math.min(120, Math.max(1, Math.round((Date.now() - t0) / 1000)));
+          if (keep && parts.length) upload('voice', new Blob(parts), secs);
+        };
+        $(p + 'RecOk').onclick = function () { stop(true); };
+        $(p + 'RecNo').onclick = function () { stop(false); };
+        rec.start();
+      }).catch(function () { toast('Brak zgody na mikrofon. Zezwól na niego w ustawieniach przeglądarki.'); });
+    }
+    function live(m) {
+      if (m.t === 'up' || m.t === 'down') { load(false); return; }
+      if ((m.t !== 'chat' && m.t !== 'read' && m.t !== 'typing') || !mineEvent(m)) return;
+      if (m.t !== 'typing') { load(false); return; }
+      $(p + 'Typing').textContent = (m.name || 'Ktoś') + ' pisze…';
+      clearTimeout(typT); typT = setTimeout(function () { if ($(p + 'Typing')) $(p + 'Typing').textContent = ''; }, 4000);
+    }
+    function look() { if (more && inView()) { more = false; load(false); } } // przewinięto do czatu albo wrócono do karty
+    LIVE.on(live); window.addEventListener('scroll', look); document.addEventListener('visibilitychange', look);
+    S.chatStop = function () { dead = true; LIVE.off(live); window.removeEventListener('scroll', look); document.removeEventListener('visibilitychange', look); };
     $(p + 'Send').onclick = send;
     $(p + 'In').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.keyCode === 13) send(); });
-    if ($(p + 'Kid')) $(p + 'Kid').onchange = function () { kidNow = this.value; load(true); };
-    load(true);
-    S.chatTimer = setInterval(function () { load(false); }, 4000);
+    $(p + 'In').addEventListener('input', function () { if (this.value) LIVE.typing(th === 'staff' ? 'staff' : 'kid', th === 'staff' ? '' : th); });
+    if ($(p + 'Photo')) {
+      $(p + 'Photo').onclick = function () { $(p + 'File').click(); };
+      $(p + 'File').onchange = function () {
+        var f = this.files && this.files[0]; this.value = '';
+        if (f) shrink(f, function (b) { if (b) upload('photo', b, 0); else toast('Nie udało się otworzyć tego zdjęcia.'); });
+      };
+    }
+    if ($(p + 'Mic')) $(p + 'Mic').onclick = record;
+    pick(); load(true);
   }
   function viewMsgs(v) {
     var kids = people(S.cfg, 1);
     v.innerHTML = msgCardHtml(kids, 'am', true);
     bindChat('am', {
-      as: 'admin', device: S.device,
-      kid: function () { return $('amKid') ? $('amKid').value : (kids[0] ? kids[0].id : ''); },
-      notice: function (kind, t) { sendCommand(kind, { text: t, from: 'Admin' }, kind === 'message' ? 'Wysłano na cały ekran – pojawi się po synchronizacji iPada' : 'Wysłano – pojawi się po synchronizacji iPada'); }
+      as: 'admin', device: S.device, kids: kids,
+      notice: function (kind, t) { sendCommand(kind, { text: t, from: 'Admin' }, (kind === 'message' ? 'Wysłano na cały ekran – ' : 'Wysłano – ') + soon()); }
     });
+  }
+
+  // ---------- Karta „Na żywo” ----------
+  function liveHtml() { return '<h2>👀 Na żywo</h2><div id="liveBox">' + liveInner() + '</div>'; }
+  function liveInner() {
+    var l = S.data.live || {};
+    if (!l.at) return '<p class="muted">iPad nie przysłał jeszcze podglądu. Pojawi się po pierwszej synchronizacji.</p>';
+    var old = Math.max(0, Math.round((Date.now() - (S.liveAt || 0)) / 1000)), fresh = old < 20, b = [];
+    if (l.left != null) b.push('⏳ zostało ' + (int(l.left, 0) < 60 ? 'mniej niż minuta' : fmt(int(l.left, 0) / 60))); else if (l.bid && !l.admin) b.push('⏳ bez limitu');
+    if (l.battery != null) b.push((l.charging ? '🔌 ' : '🔋 ') + int(l.battery, 0) + '%' + (l.charging ? ' (ładuje się)' : ''));
+    if (l.wifi != null) b.push(l.wifi ? '📶 Wi-Fi' : '📵 bez Wi-Fi');
+    if (l.admin) b.push('🛡 tryb admina');
+    return '<div class="liveapp">' + (l.locked ? '🔒 ' : '') + esc(l.app || '—') + (l.who ? ' <span class="muted">· ' + esc(l.who) + '</span>' : '') + '</div><div class="livefacts">' + b.map(function (x) { return '<span>' + x + '</span>'; }).join('') + '</div>' +
+      '<p class="muted"><span class="dot' + (fresh ? ' on' : '') + '"></span>' + (fresh ? 'na bieżąco' : 'stan sprzed ' + (old < 90 ? old + ' s' : fmt(old / 60)) + (LIVE.ok ? ' – czekam na iPada' : '')) + '</p>';
+  }
+  function drawLive() { var b = $('liveBox'); if (b && S.data) b.innerHTML = liveInner(); }
+
+  // ---------- Powiadomienia (push w telefonie, Telegram, ntfy) ----------
+  var EV = { chat: '💬 Nowa wiadomość', request: '🙋 Prośba', alarm: '🚨 Próba obejścia', photo: '📷 Błędne kody (zdjęcie)', gone: '📵 iPad zniknął / wrócił' };
+  function pushOk() { return !!(F.push && 'serviceWorker' in navigator && window.PushManager && window.Notification); }
+  function pushSub() { return pushOk() ? navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; }).catch(function () { return null; }) : Promise.resolve(null); }
+  function pushDrop(as, device) { return pushSub().then(function (s) { return s ? call({ action: 'notify', op: 'push_del', as: as, device: device, endpoint: s.endpoint }) : null; }); }
+  function keyBytes(k) { var b = atob((k + '===='.slice(k.length % 4 || 4)).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function notifyCard(box, as) {
+    var dev = as === 'admin' ? S.device : undefined;
+    function api(o) { o.action = 'notify'; o.as = as; o.device = dev; return call(o); }
+    function run(o) { return api(o).then(function (r) { toast(r.ok ? (r.msg || 'Gotowe.') : r.error); if (r.ok && r.on) show(r); return r; }); }
+    api({ op: 'get' }).then(function (r) { if (r.ok) show(r); else box.innerHTML = '<div class="card"><p class="err">' + esc(r.error) + '</p></div>'; });
+    function show(r) { pushSub().then(function (sub) { if (document.body.contains(box)) draw(r, sub); }); }
+    function draw(r, sub) {
+      var ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), alone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+      var h = '<div class="card"><h2>🔔 Powiadomienia</h2>';
+      if (!F.live) { box.innerHTML = h + '<p class="muted">Powiadomienia w telefonie, na Telegramie i przez ntfy wymagają usługi „na żywo” na serwerze (deploy/install.sh – opis w INSTRUKCJA.txt). Maile działają jak dotąd.</p></div>'; return; }
+      h += '<p class="muted">Zaznacz, o czym i gdzie chcesz wiedzieć. Maile przychodzą jak dotąd.</p><table class="grid"><tr><th></th><th>Telefon</th><th>Telegram</th><th>ntfy</th></tr>' +
+        arr(r.events).map(function (e) { return '<tr><td>' + EV[e] + '</td>' + ['push', 'tg', 'ntfy'].map(function (c) { return '<td><input type="checkbox" data-ev="' + e + '" data-ch="' + c + '"' + (r.on[e][c] ? ' checked' : '') + '></td>'; }).join('') + '</tr>'; }).join('') + '</table></div>';
+      h += '<div class="card"><h2>📱 Ten telefon lub komputer</h2>';
+      if (ios && !alone) h += '<p>Na iPhonie i iPadzie (iOS 16.4 lub nowszy) najpierw dodaj panel do ekranu głównego:</p><ol><li>Otwórz tę stronę w <b>Safari</b>.</li><li>Stuknij <b>Udostępnij</b> (kwadrat ze strzałką).</li><li>Wybierz <b>Do ekranu początkowego</b> → <b>Dodaj</b>.</li><li>Otwórz Strażnika z nowej ikony, zaloguj się i wróć tutaj.</li></ol>';
+      else if (!pushOk()) h += '<p class="muted">Ta przeglądarka nie obsługuje powiadomień' + (F.push ? '' : ' albo serwer nie ma jeszcze kluczy') + '.</p>';
+      else if (Notification.permission === 'denied') h += '<p class="err">Powiadomienia są zablokowane w ustawieniach przeglądarki. Odblokuj je dla tej strony i odśwież panel.</p>';
+      else h += '<p>' + (sub && r.push ? '<b class="ok">Włączone.</b> ' : '') + '<button id="nfPush" class="primary">' + (sub && r.push ? 'Wyłącz tutaj' : 'Włącz powiadomienia') + '</button> ' + (sub && r.push ? '<button data-test="push">Wyślij test</button>' : '') + '</p>' +
+        (alone ? '' : '<p class="muted">Android: menu ⋮ w Chrome → „Dodaj do ekranu głównego” – panel będzie działał jak aplikacja.</p>');
+      h += '</div><div class="card"><h2>✈️ Telegram</h2>';
+      if (r.tg) h += '<p><b class="ok">Połączony: ' + esc(r.tg) + '</b></p><p><button data-test="tg">Wyślij test</button> <button class="danger" id="nfTgOff">Odłącz</button></p><p class="muted">Użyj „Odpowiedz” na wiadomości dziecka, a Twój tekst trafi na czat. Pod prośbą o czas są przyciski.</p>';
+      else if (r.tgReady) h += '<p><button class="primary" id="nfTg">Połącz mój Telegram</button></p><div id="nfTgBox"></div>';
+      else h += '<p class="muted">' + (r.owner ? 'Najpierw ustaw bota poniżej.' : 'Bota ustawia właściciel serwera (pierwsze konto w panelu).') + '</p>';
+      if (r.owner) h += '<details' + (r.tgReady ? '' : ' open') + '><summary>Ustawienia bota' + (r.tgBot ? ' (@' + esc(r.tgBot) + ')' : '') + '</summary>' +
+        (r.tgInConfig ? '<p class="muted">Token jest w config.php.</p>' : '<ol><li>W Telegramie napisz do <b>@BotFather</b>: /newbot i podaj nazwę.</li><li>Skopiuj token i wklej go tutaj.</li></ol><input type="password" id="nfTok" class="wide" autocomplete="off" placeholder="token bota">') +
+        '<p><button id="nfTokOk">' + (r.tgInConfig ? 'Podłącz bota' : 'Zapisz token') + '</button></p></details>';
+      h += '<p class="muted">Treść wiadomości przechodzi przez serwery Telegrama.</p></div><div class="card"><h2>📣 ntfy</h2>';
+      if (r.ntfy) h += '<p>W aplikacji <b>ntfy</b> dodaj temat (Subscribe):</p><p class="topic">' + esc(r.ntfy) + '</p>' + (r.ntfyServer !== 'https://ntfy.sh' ? '<p>Serwer: <span class="topic">' + esc(r.ntfyServer) + '</span></p>' : '') +
+        '<p><button data-test="ntfy">Wyślij test</button> <button id="nfNew">Nowy temat</button> <button class="danger" id="nfOff">Wyłącz</button></p><p class="muted">Nie pokazuj nikomu tej nazwy – kto ją zna, czyta powiadomienia.</p>' +
+        '<label class="row"><span>Pokazuj treść wiadomości z czatu w ntfy</span><input type="checkbox" id="nfFull"' + (r.full ? ' checked' : '') + '></label>';
+      else h += '<p class="muted">Darmowa aplikacja na Androida i iPhone’a, bez zakładania konta.</p><p><button class="primary" id="nfOn">Włącz ntfy</button></p>';
+      box.innerHTML = h + '</div>';
+      function save() {
+        var on = {}; Array.prototype.forEach.call(box.querySelectorAll('[data-ev]'), function (c) { var e = c.getAttribute('data-ev'); on[e] = on[e] || {}; on[e][c.getAttribute('data-ch')] = c.checked; });
+        api({ op: 'set', on: on, full: $('nfFull') ? $('nfFull').checked : r.full }).then(function (x) { toast(x.ok ? x.msg : x.error); });
+      }
+      Array.prototype.forEach.call(box.querySelectorAll('[data-ev]'), function (c) { c.onchange = save; });
+      if ($('nfFull')) $('nfFull').onchange = save;
+      Array.prototype.forEach.call(box.querySelectorAll('[data-test]'), function (b) { b.onclick = function () { run({ op: 'test', ch: b.getAttribute('data-test') }); }; });
+      if ($('nfOn')) $('nfOn').onclick = function () { run({ op: 'ntfy_on' }); };
+      if ($('nfNew')) $('nfNew').onclick = function () { if (confirm('Stary temat przestanie działać. Utworzyć nowy?')) run({ op: 'ntfy_on' }); };
+      if ($('nfOff')) $('nfOff').onclick = function () { run({ op: 'ntfy_off' }); };
+      if ($('nfTgOff')) $('nfTgOff').onclick = function () { run({ op: 'tg_off' }); };
+      if ($('nfTokOk')) $('nfTokOk').onclick = function () { this.disabled = true; var b = this; run({ op: 'tg_token', token: $('nfTok') ? $('nfTok').value.trim() : '' }).then(function () { b.disabled = false; }); };
+      if ($('nfTg')) $('nfTg').onclick = function () {
+        api({ op: 'tg_code' }).then(function (x) {
+          if (!x.ok) return toast(x.error);
+          $('nfTgBox').innerHTML = '<p>Stuknij <a href="https://t.me/' + esc(x.bot) + '?start=' + esc(x.code) + '" target="_blank" rel="noopener"><b>otwórz bota</b></a> i naciśnij Start. Możesz też sam wysłać do @' + esc(x.bot) + ':</p><p class="topic">/start ' + esc(x.code) + '</p><p class="muted">Kod działa 15 minut i tylko raz.</p><button id="nfTgOk">Gotowe</button>';
+          $('nfTgOk').onclick = function () { run({ op: 'get' }); };
+        });
+      };
+      if ($('nfPush')) $('nfPush').onclick = function () {
+        if (sub && r.push) { run({ op: 'push_del', endpoint: sub.endpoint }).then(function () { return sub.unsubscribe(); }).then(function () { run({ op: 'get' }); }); return; }
+        Notification.requestPermission().then(function (p) {
+          if (p !== 'granted') { toast('Bez zgody nie mogę wysyłać powiadomień.'); return; }
+          return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(F.push) }); })
+            .then(function (s) { return run({ op: 'push_add', sub: JSON.parse(JSON.stringify(s)) }); });
+        }).catch(function () { toast('Nie udało się włączyć powiadomień w tej przeglądarce.'); });
+      };
+    }
   }
 
   // ---------- Nadzór (podgląd, lokalizacja, zdjęcia, alarmy) ----------
   function mapsLink(loc) { return 'https://maps.google.com/?q=' + loc.lat + ',' + loc.lng; }
   function viewWatch(v) {
     var toArr = function (x) { return !x ? [] : (Array.isArray(x) ? x : Object.keys(x).map(function (k) { return x[k]; })); };
-    var live = S.data.live || {}, loc = S.data.location || {}, photos = toArr(S.data.photos), alerts = toArr(S.data.alerts);
-    var h = '<div class="card"><h2>👀 Podgląd na żywo</h2>';
-    if (live.at) {
-      h += '<p style="font-size:18px"><b>' + esc(live.app || '—') + '</b>' + (live.who ? ' · ' + esc(live.who) : '') + '</p>' +
-        '<p class="muted">' + (live.battery != null ? '🔋 ' + int(live.battery, 0) + '% · ' : '') + 'stan z ' + when(live.at) + '</p>';
-    } else h += '<p class="muted">iPad nie przysłał jeszcze podglądu (Strażnik 1.11+). Dane odświeżają się przy synchronizacji, co ' + int(S.cfg.syncMinutes, 10) + ' min.</p>';
+    var loc = S.data.location || {}, photos = toArr(S.data.photos), alerts = toArr(S.data.alerts);
+    var h = '<div class="card">' + liveHtml();
     h += '<div class="cbtns"><button data-cmd="sound">🔔 Znajdź iPad (dźwięk)</button><button id="msgBtn">💬 Wyślij komunikat</button></div></div>';
 
     h += '<div class="card"><h2>📍 Lokalizacja</h2>' +
@@ -1730,6 +2059,13 @@
     if (loc.at) h += '<p><a href="' + mapsLink(loc) + '" target="_blank" rel="noopener">Pokaż na mapie</a> · dokładność ok. ' + int(loc.acc, 0) + ' m<br><span class="muted">z ' + when(loc.at) + '</span></p>';
     else h += '<p class="muted">Brak pozycji. Włącz powyżej i poczekaj na synchronizację. Na iPadzie trzeba raz zezwolić Strażnikowi na lokalizację.</p>';
     h += '</div>';
+
+    if (!NATIVE) h += '<div class="card"><h2>📵 Alarm, gdy iPad zniknie</h2>' +
+      '<label class="row"><span>Powiadom, gdy iPad długo się nie łączy</span><input type="checkbox" data-kind="bool" data-def="1" data-path="goneOn"></label>' +
+      '<label class="row"><span>Po ilu godzinach</span><input class="short" type="number" min="1" max="72" data-kind="int" data-def="2" data-path="goneHours"></label>' +
+      '<div class="timepair"><label>Cisza od<input type="time" class="bigtime" data-path="goneFrom"></label><label>do<input type="time" class="bigtime" data-path="goneTo"></label></div>' +
+      '<p class="muted">Dostaniesz jedno powiadomienie, a gdy iPad wróci – drugie. Puste godziny ciszy = 21:00–07:00; cisza jest też wtedy, gdy Kalendarz tygodniowy blokuje iPada. ' +
+      'Uśpiony iPad może się nie łączyć – jeśli alarmy przychodzą niepotrzebnie, zwiększ liczbę godzin.' + (F.live ? '' : ' <b>Wymaga usługi powiadomień na serwerze.</b>') + '</p></div>';
 
     h += '<div class="card"><h2>🚨 Alarm o próbie obejścia</h2>' +
       '<label class="row"><span>Wykrywaj zmianę zegara i serie błędnych kodów (mail)</span><input type="checkbox" data-kind="bool" data-def="0" data-path="tamper"></label>';
@@ -1755,7 +2091,7 @@
     });
     $('msgBtn').onclick = function () {
       var t = prompt('Komunikat, który wyskoczy dziecku na iPadzie:');
-      if (t && t.trim()) sendCommand('message', { text: t.trim().slice(0, 200), from: 'Admin' }, 'Komunikat wysłany – pojawi się po synchronizacji iPada');
+      if (t && t.trim()) sendCommand('message', { text: t.trim().slice(0, 200), from: 'Admin' }, 'Komunikat wysłany – ' + soon());
     };
   }
 

@@ -50,7 +50,7 @@ function dropConn(c) { if (c && conns.delete(c)) refreshWatch(c.who.dev); }
 function fromPanel(c, m) {
   if (!m || typeof m !== 'object') return;
   if (m.t === 'watch' && c.who.as === 'admin') { c.watch = !!m.on; refreshWatch(c.who.dev); }
-  if (m.t === 'typing' && c.who.chat && Date.now() - c.typed > 1000) {
+  if (m.t === 'typing' && c.who.chat && Date.now() - c.typed > 400) {
     c.typed = Date.now();
     const thread = m.thread === 'staff' ? 'staff' : 'kid';
     if (thread === 'staff' && c.who.as === 'child') return;

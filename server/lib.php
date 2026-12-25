@@ -448,7 +448,8 @@ function sz_guardian_apply(array $cfg, $usage, string $gpid, string $action, arr
         $text = trim((string)($req['text'] ?? ''));
         if ($text === '') throw new InvalidArgumentException('Wpisz treść wiadomości.');
         $cfg = sz_add_command($cfg, $kind, ['text' => sz_cut($text, 200), 'from' => (string)($cfg['people'][$gpid]['name'] ?? 'Opiekun')]);
-        return [$cfg, $kind === 'message' ? 'Wysłano na cały ekran – pojawi się po synchronizacji iPada.' : 'Wysłano – pojawi się po synchronizacji iPada.'];
+        $soon = sz_live_on() ? 'pojawi się za chwilę.' : 'pojawi się po synchronizacji iPada.';
+        return [$cfg, $kind === 'message' ? 'Wysłano na cały ekran – ' . $soon : 'Wysłano – ' . $soon];
     }
     if ($action === 'gadjust' || $action === 'gdayblock') {
         // Odejmowanie czasu (−5 min) i blokada dziecka na dziś. Nie zużywa limitu dodawania czasu.
