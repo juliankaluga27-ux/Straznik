@@ -3,7 +3,11 @@
 const crypto = require('crypto');
 const mysql = require('mysql2/promise');
 
-const env = process.env;
+// Plik KLUCZ=WARTOŚĆ czytany dosłownie – hasło ze znakami $ # ' nie zostanie przekręcone.
+const env = Object.assign({}, process.env);
+if (env.LIVE_ENV_FILE) {
+  require('fs').readFileSync(env.LIVE_ENV_FILE, 'utf8').split('\n').forEach((l) => { const m = /^([A-Z_]+)=(.*)$/.exec(l); if (m && env[m[1]] === undefined) env[m[1]] = m[2]; });
+}
 const cfg = {
   port: +(env.PORT || 8090), host: env.HOST || '127.0.0.1',
   notifyPort: +(env.NOTIFY_PORT || 8091), notifyHost: env.NOTIFY_HOST || '127.0.0.1',
