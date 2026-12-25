@@ -58,8 +58,12 @@ function sz_db(): PDO {
     return $pdo;
 }
 
-// Tabele tworzą się same przy pierwszym zapytaniu.
+const SZ_SCHEMA = '1.18.0';
+
+// Tabele tworzą się same przy pierwszym zapytaniu. Numer w sz_settings oszczędza sprawdzania przy każdym następnym.
 function sz_schema(PDO $db) {
+    try { if ($db->query("SELECT v FROM sz_settings WHERE k = 'schema'")->fetchColumn() === SZ_SCHEMA) return; }
+    catch (PDOException $e) { /* pierwsza instalacja albo aktualizacja z 1.17 */ }
     $db->exec("CREATE TABLE IF NOT EXISTS sz_users (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         email VARCHAR(190) NOT NULL UNIQUE,
@@ -143,6 +147,36 @@ function sz_schema(PDO $db) {
         at INT UNSIGNED NOT NULL,
         KEY (kind, key_hash, at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    sz_schema_118($db);
+    $db->prepare("INSERT INTO sz_settings (k, v) VALUES ('schema', ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")->execute([SZ_SCHEMA]);
+}
+
+// 1.18: wątki, „przeczytane” i pliki na czacie, powiadomienia, alarm „iPad zniknął”.
+// Dwa zapytania naraz mogą robić to samo – „kolumna już jest” (1060) to nie błąd.
+function sz_schema_118(PDO $db) {
+    $add = function (string $table, string $col, string $def) use ($db) {
+        if ($db->query("SHOW COLUMNS FROM $table LIKE '$col'")->fetch()) return false;
+        try { $db->exec("ALTER TABLE $table ADD COLUMN $col $def"); }
+        catch (PDOException $e) { if ((int)($e->errorInfo[1] ?? 0) !== 1060) throw $e; return false; }
+        return true;
+    };
+    $t = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_settings (k VARCHAR(40) NOT NULL PRIMARY KEY, v TEXT NOT NULL) $t");
+    $add('sz_chat', 'thread', "VARCHAR(8) NOT NULL DEFAULT 'kid'");
+    $add('sz_chat', 'media_id', 'INT UNSIGNED NULL');
+    if ($add('sz_chat', 'read_at', 'INT NULL')) $db->exec('UPDATE sz_chat SET read_at = at'); // stare wiadomości = przeczytane
+    $add('sz_devices', 'gone_at', 'INT NULL');
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_media (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, device_id INT UNSIGNED NOT NULL, thread VARCHAR(8) NOT NULL, kid VARCHAR(16) NOT NULL,
+        kind VARCHAR(8) NOT NULL, mime VARCHAR(40) NOT NULL, file CHAR(32) NOT NULL, size INT UNSIGNED NOT NULL, secs INT NOT NULL DEFAULT 0, conv TINYINT NOT NULL DEFAULT 0, at INT NOT NULL, KEY (device_id, at), KEY (conv)) $t");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_prefs (ident VARCHAR(40) NOT NULL PRIMARY KEY, prefs TEXT NOT NULL, ntfy VARCHAR(80) NULL, tg_chat VARCHAR(24) NULL, tg_name VARCHAR(60) NULL,
+        tg_code CHAR(64) NULL, tg_code_exp INT NULL, KEY (tg_chat), KEY (tg_code)) $t");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_push (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, ident VARCHAR(40) NOT NULL, ep_hash CHAR(64) NOT NULL UNIQUE, endpoint TEXT NOT NULL,
+        p256dh VARCHAR(120) NOT NULL, auth VARCHAR(60) NOT NULL, at INT NOT NULL, KEY (ident)) $t");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_events (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, device_id INT UNSIGNED NOT NULL, ev VARCHAR(12) NOT NULL, title VARCHAR(120) NOT NULL, body TEXT NOT NULL,
+        data TEXT NOT NULL, at INT NOT NULL) $t");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_deliveries (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, channel VARCHAR(8) NOT NULL, target INT UNSIGNED NULL, ident VARCHAR(40) NOT NULL, payload TEXT NOT NULL,
+        tries INT NOT NULL DEFAULT 0, next_at INT NOT NULL, at INT NOT NULL, KEY (next_at)) $t");
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_tg_msgs (chat VARCHAR(24) NOT NULL, msg BIGINT NOT NULL, device_id INT UNSIGNED NOT NULL, thread VARCHAR(8) NOT NULL, kid VARCHAR(16) NOT NULL, at INT NOT NULL, PRIMARY KEY (chat, msg)) $t");
 }
 
 function sz_now(): int { return time(); }
@@ -159,6 +193,9 @@ function sz_limited(string $kind, string $key, int $max, int $window): bool {
 function sz_record_fail(string $kind, string $key) {
     $db = sz_db();
     $db->prepare('INSERT INTO sz_attempts (kind, key_hash, at) VALUES (?, ?, ?)')->execute([$kind, hash('sha256', $key), sz_now()]);
+    // Log dla fail2ban: jedna linia na nieudane logowanie (bez e-maili i kodów).
+    $log = (string)(sz_config()['auth_log'] ?? '');
+    if ($log !== '' && substr($kind, -3) === '-ip' && filter_var($key, FILTER_VALIDATE_IP)) @error_log(date('Y-m-d H:i:s') . ' straznik: nieudane logowanie ' . $kind . ' ip=' . $key . "\n", 3, $log);
     if (mt_rand(1, 50) === 1) $db->prepare('DELETE FROM sz_attempts WHERE at < ?')->execute([sz_now() - 86400]);
 }
 
@@ -546,6 +583,11 @@ function sz_notify_requests(PDO $db, array $dev, array $cfg) {
         }
         if (!empty($r['note'])) $body .= "\n\nWiadomość: " . $r['note'];
         if (!empty($r['forwardedBy'])) $body .= "\n\nPrzekazane przez: " . $r['forwardedBy'];
+        if ($child) {
+            $time = ($r['kind'] ?? '') === 'time';
+            sz_event($db, $dev, 'request', '🙋 Prośba: ' . ($r['byName'] ?? 'Dziecko'), $body . (!empty($r['note']) ? "\n" . $r['note'] : ''), [
+                'to' => ($r['to'] ?? 'admin') === 'guardians' ? 'all' : 'admins', 'req' => explode('>', $key)[0], 'minutes' => $time ? (int)($r['minutes'] ?? 0) : 0, 'url' => '?go=req&d=' . $dev['code']]);
+        } else sz_event($db, $dev, 'request', '🙋 Prośba opiekuna: ' . ($r['byName'] ?? ''), $what . (!empty($r['note']) ? "\n" . $r['note'] : ''), ['to' => 'admins', 'url' => '?go=req&d=' . $dev['code']]);
         $toGuardians = ($r['to'] ?? 'admin') === 'guardians' && $guardianEmails;
         $body .= "\n\nOdpowiedz w panelu: " . $panel . ($toGuardians ? " (zaloguj się jako opiekun)." : " (zakładka Prośby).") . "\n\n— Strażnik";
         $subject = 'Strażnik: prośba od ' . ($r['byName'] ?? ($child ? 'dziecka' : 'opiekuna'));
@@ -726,6 +768,7 @@ function sz_notify_alerts(PDO $db, array $dev) {
     }
     if (!$fresh) return;
     $body = "Strażnik wykrył próbę obejścia na iPadzie \"" . ($dev['name'] ?: $dev['code']) . "\":\n\n- " . implode("\n- ", $fresh) . "\n\n— Strażnik";
+    sz_event($db, $dev, 'alarm', '🚨 Alarm: ' . ($dev['name'] ?: $dev['code']), implode("\n", $fresh), ['url' => '?go=watch&d=' . $dev['code']]);
     foreach ($emails as $email) sz_mail($email, 'Strażnik: alarm bezpieczeństwa', $body);
     $db->prepare('UPDATE sz_devices SET alerts_notified = ? WHERE id = ?')->execute([sz_json_encode(array_slice($sent, -200)), $dev['id']]);
 }
@@ -775,25 +818,20 @@ function sz_add_command(array $cfg, string $action, array $extra): array {
     return sz_clean_commands($cfg);
 }
 
-function sz_chat_list(PDO $db, int $devId, string $kid, int $after = 0): array {
-    $st = $db->prepare('SELECT id, role, from_pid, from_name, text, at FROM sz_chat WHERE device_id = ? AND kid = ? AND id > ? ORDER BY id DESC LIMIT 100');
-    $st->execute([$devId, $kid, $after]);
-    $rows = array_reverse($st->fetchAll());
-    foreach ($rows as &$r) { $r['id'] = (int)$r['id']; $r['at'] = (int)$r['at']; }
-    return $rows;
-}
-
-function sz_chat_add(PDO $db, int $devId, string $kid, string $role, $fromPid, string $name, string $text): int {
+function sz_chat_add(PDO $db, int $devId, string $kid, string $role, $fromPid, string $name, string $text, string $thread = 'kid', $mediaId = null): int {
     $text = trim(preg_replace('/\s+/u', ' ', $text));
     if ($text === '') throw new InvalidArgumentException('Wpisz wiadomość.');
     // Najwyżej 30 wiadomości na minutę na iPada (ochrona przed zalewaniem).
     $st = $db->prepare('SELECT COUNT(*) FROM sz_chat WHERE device_id = ? AND at > ?');
     $st->execute([$devId, time() - 60]);
     if ((int)$st->fetchColumn() >= 30) throw new InvalidArgumentException('Za dużo wiadomości. Poczekaj chwilę.');
-    $db->prepare('INSERT INTO sz_chat (device_id, kid, role, from_pid, from_name, text, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-       ->execute([$devId, $kid, $role, $fromPid, sz_cut($name, 60), sz_cut($text, 500), time()]);
+    $db->prepare('INSERT INTO sz_chat (device_id, kid, role, from_pid, from_name, text, at, thread, media_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+       ->execute([$devId, $kid, $role, $fromPid, sz_cut($name, 60), sz_cut($text, 500), time(), $thread, $mediaId]);
+    $id = (int)$db->lastInsertId();
     // Starsze niż 60 dni usuwamy.
     $db->prepare('DELETE FROM sz_chat WHERE device_id = ? AND at < ?')->execute([$devId, time() - 60 * 86400]);
-    return (int)$db->lastInsertId();
+    sz_media_clean($db, $devId);
+    return $id;
 }
 
+require_once __DIR__ . '/lib_live.php';

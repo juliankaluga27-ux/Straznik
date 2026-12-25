@@ -2,3 +2,6 @@
 packages/
 server/backups/
 server/config.php
+node_modules/
+live/live.env
+*.env

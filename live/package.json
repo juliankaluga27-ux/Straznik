@@ -1,0 +1,10 @@
+{
+  "name": "straznik-live",
+  "version": "1.18.0",
+  "private": true,
+  "description": "Strażnik – usługa na żywo: czat, polecenia dla iPada, powiadomienia",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "mysql2": "^3.11.0", "web-push": "^3.6.7", "ws": "^8.18.0" }
+}

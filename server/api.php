@@ -54,25 +54,6 @@ if ($action !== 'sync' && $action !== 'photo') {
     if ($xr !== 'Straznik') sz_fail(403, 'Niedozwolone zapytanie.');
 }
 
-// Sesja admina zalogowanego kodem iPada (sz_asession) – pełna kontrola, ale tylko nad tym jednym iPadem.
-function sz_admin_device(PDO $db, string $code, bool $lock = false) {
-    $t = (string)($_COOKIE['sz_asession'] ?? '');
-    if (!preg_match('/^[0-9a-f]{64}$/', $t)) return null;
-    $sql = 'SELECT d.* FROM sz_gsessions g JOIN sz_devices d ON d.id = g.device_id WHERE g.token_hash = ? AND g.pid = ? AND g.expires_at > ? AND d.code = ?';
-    if ($lock) $sql .= ' FOR UPDATE';
-    $st = $db->prepare($sql);
-    $st->execute([hash('sha256', $t), '__admin__', sz_now(), $code]);
-    return $st->fetch() ?: null;
-}
-
-function device_for_user(PDO $db, int $userId, string $code, bool $lock = false): array {
-    $st = $db->prepare('SELECT d.* FROM sz_devices d WHERE d.code = ? AND (d.user_id = ? OR EXISTS (SELECT 1 FROM sz_device_users m WHERE m.device_id = d.id AND m.user_id = ?))' . ($lock ? ' FOR UPDATE' : ''));
-    $st->execute([$code, $userId, $userId]);
-    $d = $st->fetch();
-    if (!$d) sz_fail(404, 'Nie masz takiego iPada na koncie.');
-    return $d;
-}
-
 switch ($action) {
 
 // ================= iPad =================
@@ -92,6 +73,7 @@ case 'photo': {
     // Trzymamy najwyżej 20 ostatnich zdjęć na iPad.
     $db->prepare('DELETE FROM sz_photos WHERE device_id = ? AND id NOT IN (SELECT id FROM (SELECT id FROM sz_photos WHERE device_id = ? ORDER BY id DESC LIMIT 20) t)')
        ->execute([(int)$d['id'], (int)$d['id']]);
+    sz_event($db, $d, 'photo', '📷 Błędne kody: ' . ($d['name'] ?: $d['code']), 'iPad zrobił zdjęcie. Zobaczysz je w panelu (Nadzór).', ['to' => 'admins', 'url' => '?go=watch&d=' . $d['code']]);
     sz_out(200, ['ok' => true]);
     break;
 }
@@ -114,7 +96,7 @@ case 'sync': {
     $serverRev = (int)$d['rev'];
     $serverCfg = sz_json_decode($d['config']);
     $clientRev = (int)($req['rev'] ?? 0);
-    $resp = ['ok' => true];
+    $resp = ['ok' => true, 'liveOn' => sz_live_on()]; // liveOn: iPad może czekać na polecenia na bieżąco
     $newCfg = null;
     if (is_array($req['config'] ?? null) && ($serverCfg === null || $clientRev > $serverRev)) {
         $newCfg = $req['config'];
@@ -149,14 +131,15 @@ case 'sync': {
     // Czat: nowe wiadomości od rodziców → iPad pokaże je dziecku; „chatHot” = szybsza synchronizacja przez 15 min.
     if (!empty($d['id'])) {
         $seen = (int)($req['chatSeen'] ?? 0);
-        $st = $db->prepare("SELECT id, kid, from_name, text, at FROM sz_chat WHERE device_id = ? AND id > ? AND role <> 'child' ORDER BY id LIMIT 10");
+        $st = $db->prepare("SELECT id, kid, from_name, text, at FROM sz_chat WHERE device_id = ? AND id > ? AND role <> 'child' AND thread = 'kid' ORDER BY id LIMIT 10");
         $st->execute([$d['id'], $seen]);
         $resp['chatNew'] = array_map(function ($r) { return ['id' => (int)$r['id'], 'kid' => $r['kid'], 'from' => $r['from_name'], 'text' => $r['text']]; }, $st->fetchAll());
-        $st = $db->prepare('SELECT MAX(id), MAX(at) FROM sz_chat WHERE device_id = ?');
+        $st = $db->prepare("SELECT MAX(id), MAX(at) FROM sz_chat WHERE device_id = ? AND thread = 'kid'");
         $st->execute([$d['id']]);
         list($maxId, $maxAt) = $st->fetch(PDO::FETCH_NUM);
         $resp['chatLast'] = (int)$maxId;
         $resp['chatHot'] = $maxAt && (int)$maxAt > $now - 900;
+        sz_poke(['t' => 'sync', 'dev' => (int)$d['id'], 'rev' => $serverRev, 'cfg' => $newCfg !== null]);
     }
     sz_out(200, $resp);
 }
@@ -373,6 +356,7 @@ case 'save': {
     $cfg['rev'] = $rev;
     $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
     $db->commit();
+    sz_poke(['t' => 'config', 'dev' => (int)$d['id'], 'rev' => $rev]);
     sz_out(200, ['ok' => true, 'rev' => $rev, 'config' => sz_public_config($cfg)]);
 }
 
@@ -472,6 +456,7 @@ case 'gdecide': {
     $cfg['rev'] = $rev;
     $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
     $db->commit();
+    sz_poke(['t' => 'config', 'dev' => (int)$d['id'], 'rev' => $rev]);
     if ($action === 'grequest' || $action === 'gdecide') sz_notify_requests($db, $d, $cfg);
     sz_out(200, ['ok' => true, 'msg' => $msg]);
 }
@@ -525,6 +510,7 @@ case 'ctaskdone': {
     $rev = (int)$d['rev'] + 1; $cfg['rev'] = $rev;
     $db->prepare('UPDATE sz_devices SET config = ?, rev = ? WHERE id = ?')->execute([sz_json_encode($cfg), $rev, $d['id']]);
     $db->commit();
+    sz_poke(['t' => 'config', 'dev' => (int)$d['id'], 'rev' => $rev]);
     sz_notify_requests($db, $d, $cfg);
     sz_out(200, ['ok' => true, 'msg' => $msg]);
 }
@@ -547,42 +533,27 @@ case 'aasguardian': {
 }
 
 case 'chat': {
-    // Czat dziecka z rodzicami. as = admin | guardian | child; op = list | send.
-    $as = (string)($req['as'] ?? '');
-    $op = ($req['op'] ?? 'list') === 'send' ? 'send' : 'list';
-    $after = max(0, (int)($req['after'] ?? 0));
-    $people = [];
-    if ($as === 'child' || $as === 'guardian') {
-        $t = (string)($_COOKIE[$as === 'child' ? 'sz_csession' : 'sz_gsession'] ?? '');
-        if (!preg_match('/^[0-9a-f]{64}$/', $t)) sz_fail(401, 'Zaloguj się.');
-        $st = $db->prepare('SELECT d.*, g.pid AS spid FROM sz_gsessions g JOIN sz_devices d ON d.id = g.device_id WHERE g.token_hash = ? AND g.expires_at > ?');
-        $st->execute([hash('sha256', $t), $now]);
-        $d = $st->fetch();
-        if (!$d) sz_fail(401, 'Sesja wygasła. Zaloguj się ponownie.');
-        $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
-        $me = (string)$d['spid'];
-        $rank = (int)($cfg['people'][$me]['rank'] ?? 0);
-        if ($rank !== ($as === 'child' ? 1 : 2)) sz_fail(401, 'Tego konta już nie ma.');
-        if ($as === 'guardian' && !sz_guardian_perms($cfg, sz_json_decode($d['usage_json'] ?? ''), $me)['canMessage']) sz_fail(403, 'Admin nie pozwolił Ci pisać z dzieckiem.');
-        $kid = $as === 'child' ? $me : (string)($req['pid'] ?? '');
-        $name = (string)($cfg['people'][$me]['name'] ?? ($as === 'child' ? 'Dziecko' : 'Opiekun'));
-        $fromPid = $me;
-    } else {
-        $code = sz_device_code($req['device'] ?? '');
-        $d = sz_current_user() ? device_for_user($db, (int)sz_current_user()['id'], $code) : sz_admin_device($db, $code);
-        if (!$d) sz_fail(401, 'Zaloguj się.');
-        $cfg = sz_migrate_people(sz_json_decode($d['config']) ?: []);
-        $kid = (string)($req['pid'] ?? '');
-        $name = 'Admin';
-        $fromPid = null;
-        $as = 'admin';
-    }
-    if ((int)($cfg['people'][$kid]['rank'] ?? 0) !== 1) sz_fail(400, 'Nie ma takiego dziecka.');
-    if ($op === 'send') {
-        try { sz_chat_add($db, (int)$d['id'], $kid, $as, $fromPid, $name, (string)($req['text'] ?? '')); }
+    // Czat. as = admin | guardian | child; thread = kid (z dzieckiem) | staff (rodzice między sobą); op = list | send | unread.
+    $a = sz_actor($db, $req);
+    if (($req['op'] ?? '') === 'unread') sz_out(200, ['ok' => true, 'unread' => sz_can_message($a) ? sz_chat_unread($db, $a) : ['all' => 0]]);
+    list($thread, $kid) = sz_chat_target($a, $req);
+    if (($req['op'] ?? '') === 'send') {
+        try { sz_chat_send($db, $a, $thread, $kid, (string)($req['text'] ?? '')); }
         catch (InvalidArgumentException $e) { sz_fail(400, $e->getMessage()); }
     }
-    sz_out(200, ['ok' => true, 'kid' => $kid, 'kidName' => (string)($cfg['people'][$kid]['name'] ?? ''), 'me' => $as, 'messages' => sz_chat_list($db, (int)$d['id'], $kid, $after)]);
+    if (!empty($req['seen'])) sz_chat_mark_read($db, $a, $thread, $kid);
+    sz_out(200, ['ok' => true, 'kid' => $kid, 'kidName' => (string)($a['cfg']['people'][$kid]['name'] ?? ''), 'me' => $a['as'],
+                 'messages' => sz_chat_list($db, $a, $thread, $kid, max(0, (int)($req['after'] ?? 0))), 'readTo' => sz_chat_read_to($db, $a, $thread, $kid)]);
+}
+
+case 'notify': {
+    sz_out(200, sz_notify_action($db, sz_actor($db, $req), $req));
+}
+
+case 'features': {
+    // Co jest włączone na tym serwerze (bez sekretów). Panel ukrywa resztę.
+    $c = sz_config();
+    sz_out(200, ['ok' => true, 'live' => sz_live_on(), 'media' => sz_media_dir() !== '', 'push' => sz_live_on() ? (string)($c['vapid_public'] ?? '') : '']);
 }
 
 case 'alogout': {

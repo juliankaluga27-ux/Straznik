@@ -1,5 +1,5 @@
 # Pliki pomocnicze nie są dostępne z przeglądarki.
-<FilesMatch "^(config|config\.example|lib)\.php$">
+<FilesMatch "^(config|config\.example|lib|lib_live)\.php$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -8,3 +8,4 @@
   </IfModule>
 </FilesMatch>
 DirectoryIndex index.html
+AddType application/manifest+json .webmanifest
