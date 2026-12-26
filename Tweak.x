@@ -1,3 +1,4 @@
+#import <sys/stat.h>
 #import <math.h>
 #import <spawn.h>
 #import <sys/wait.h>
@@ -1788,6 +1789,18 @@ static NSArray *SZInstalledPackages(void) {
     return out;
 }
 
+// Stan pakietu Strażnika w bazie dpkg, np. „install ok installed” albo „install ok half-configured” (niedokończona instalacja).
+static NSString *SZSelfPackageStatus(void) {
+    NSString *text = [NSString stringWithContentsOfFile:@"/var/lib/dpkg/status" encoding:NSUTF8StringEncoding error:NULL];
+    if (!text) return @"brak dostępu do bazy dpkg";
+    for (NSString *block in [text componentsSeparatedByString:@"\n\n"]) {
+        NSArray *lines = [block componentsSeparatedByString:@"\n"];
+        if (![lines containsObject:@"Package: " SZ_SELF_PKG]) continue;
+        for (NSString *l in lines) if ([l hasPrefix:@"Status: "]) return [l substringFromIndex:8];
+    }
+    return @"nie ma w bazie dpkg";
+}
+
 // Dane do synchronizacji: lista pakietów (tylko gdy się zmieniła) i stan poleceń.
 static void SZCydiaAddToSync(NSMutableDictionary *body) {
     NSArray *pk = SZInstalledPackages();
@@ -1803,6 +1816,9 @@ static void SZCydiaAddToSync(NSMutableDictionary *body) {
     if (SZCydia()[@"aptAt"]) c[@"aptAt"] = SZCydia()[@"aptAt"];
     if (SZCydia()[@"autoAt"]) c[@"autoAt"] = SZCydia()[@"autoAt"];
     c[@"helper"] = @(access(SZ_HELPER, X_OK) == 0);
+    struct stat hs; // właściciel root i setuid – bez tego pomocnik nic nie zainstaluje
+    c[@"helperRoot"] = @((stat(SZ_HELPER, &hs) == 0 && hs.st_uid == 0 && (hs.st_mode & S_ISUID)) ? 1 : 0);
+    c[@"selfPkg"] = SZSelfPackageStatus();
     c[@"apt"] = @(access("/usr/bin/apt-get", X_OK) == 0);
     c[@"busy"] = @(gCmdBusy);
     body[@"cydia"] = c;

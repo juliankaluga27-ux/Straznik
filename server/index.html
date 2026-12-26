@@ -2117,8 +2117,11 @@
     var asList = function (x) { return !x ? [] : (x.length != null && x.filter ? x : Object.keys(x).map(function (k) { return x[k]; })); };
     var c = S.data.cydia || {}, res = c.results || {}, pk = asList(S.data.packages), up = asList(c.upgradable);
     var h = '<div class="card"><h2>📦 Cydia na iPadzie</h2>';
-    if (c.helper === false) h += '<p class="err">Brak pomocnika Strażnika na iPadzie – zainstaluj Strażnika 1.8 lub nowszego w Cydii.</p>';
-    if (c.apt === false) h += '<p class="err">Na iPadzie nie ma apt-get. Zainstaluj w Cydii pakiet „APT 0.7 Strict”.</p>';
+    if (c.helper != null && !c.helper) h += '<p class="err">Brak pomocnika Strażnika na iPadzie – zainstaluj Strażnika 1.8 lub nowszego w Cydii.</p>';
+    if (c.apt != null && !c.apt) h += '<p class="err">Na iPadzie nie ma apt-get. Zainstaluj w Cydii pakiet „APT 0.7 Strict”.</p>';
+    // Pomocnik bez praw roota: 1.18.1+ zgłasza to wprost, starsze widać po ostatnim wyniku.
+    var lastJob = Object.keys(res).map(function (k) { return res[k]; }).filter(function (x) { return x && x.log && !/^(sound|message|notice|respring|reboot)$/.test(x.action); }).sort(function (a, b) { return (b.started || 0) - (a.started || 0); })[0];
+    if (c.helper && (c.helperRoot != null ? !c.helperRoot : lastJob && int(lastJob.code, 0) === 78)) h += '<p class="err">Pomocnik na iPadzie nie ma uprawnień, więc przyciski poniżej nic nie zainstalują. Trzeba raz zainstalować Strażnika ręcznie na iPadzie: Cydia → Szukaj → Strażnik → Modyfikuj → Zainstaluj ponownie, i poczekać na przycisk „Uruchom ponownie SpringBoard”.' + (c.selfPkg ? ' Stan pakietu: ' + esc(c.selfPkg) + '.' : '') + '</p>';
     if (c.helper == null) h += '<p class="muted">iPad nie przysłał jeszcze danych Cydii (Strażnik 1.8+, poczekaj na synchronizację).</p>';
     h += '<p class="muted">Strażnik na iPadzie: <b>' + esc(S.data.version || '?') + '</b> · źródła odświeżone: ' + when(c.aptAt) + ' · pakietów: ' + pk.length + '</p>' +
       '<div class="cbtns"><button data-cmd="update">🔄 Odśwież źródła</button><button data-cmd="upgrade_self" class="primary">🛡 Aktualizuj Strażnika</button>' +

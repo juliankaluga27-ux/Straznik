@@ -13,3 +13,7 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 
 SUBPROJECTS += prefs app helper
 include $(THEOS_MAKE_PATH)/aggregate.mk
+
+# Prawa roota (setuid) pomocnika są już w paczce – działają także wtedy, gdy instalacja przerwie się przed postinst.
+before-package::
+	$(ECHO_NOTHING)chmod 4755 $(THEOS_STAGING_DIR)/usr/libexec/straznik/szhelper$(ECHO_END)

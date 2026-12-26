@@ -1,9 +1,9 @@
 {
-  "version": "1.18.1",
+  "version": "1.18.2",
   "date": "2026-12-26",
   "minPhp": "7.0",
   "changes": [
-    "Aplikacja Strażnik Panel 1.18.0 na iPhone'a: zdjęcia i nagrania na czacie oraz powiadomienia"
+    "Panel mówi wprost, gdy pomocnik Cydii na iPadzie nie ma uprawnień, i co wtedy zrobić"
   ],
   "files": {
     ".htaccess": "c28c44fb2a1cc88dfa233ab3e57c39380579a4f1ef670c25dd97efaf8967c726",
@@ -14,7 +14,7 @@
     "icon-180.png": "5f04c94224cfe4ebc43dc1c6cb2198df9a7aaa70dcdaf86ce7909c729a44f243",
     "icon-192.png": "72abca24f664428ee8f637e987c1a6aa21432529ec538da8eb530917ff5c9a0e",
     "icon-512.png": "8372deb12653f474675fa797668c7140c8cebc51817c976bbc37f52c58ba9693",
-    "index.html": "d5e5b17babb23c93264b69db08e2ded1a400ffdaa9ff3da604dcf8656298361a",
+    "index.html": "e423afd744533cd0fa9ef09e6daea4d2fb4cc7caef5f8994ce44bf0916388ba8",
     "lib.php": "497d6fc6f4938f14c456a665910424a878ccb6006092356b4130d0498de72fa7",
     "lib_live.php": "824c8b61650cb356038c296a9630970702b15ea6c7c087503b0cc08187ca7add",
     "manifest.webmanifest": "544547fa4fd832613879be432d75177f089de9b5dd95d7e112eb7f9c3f6f367c",

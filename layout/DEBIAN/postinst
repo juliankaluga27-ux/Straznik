@@ -4,8 +4,8 @@ if [ -f /usr/libexec/straznik/szhelper ]; then
   chown root:wheel /usr/libexec/straznik/szhelper
   chmod 4755 /usr/libexec/straznik/szhelper
 fi
-# Ikona aplikacji Strażnik na ekranie głównym.
-if [ -x /usr/bin/uicache ]; then
+# Ikona aplikacji Strażnik na ekranie głównym – tylko przy pierwszej instalacji (odświeżanie ikon bywa długie i mogło przerwać aktualizację).
+if [ -z "$2" ] && [ -x /usr/bin/uicache ]; then
   su mobile -c /usr/bin/uicache 2>/dev/null || /usr/bin/uicache
 fi
 exit 0

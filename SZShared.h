@@ -158,7 +158,7 @@ static inline NSString *SZFormatMinutes(NSInteger min) {
 
 #pragma mark - Zdalny panel
 
-#define SZ_VERSION            @"1.18.0"
+#define SZ_VERSION            @"1.18.1"
 #define SZ_STATE_PATH         @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.state.plist"
 // Ustawienia otwarte bez kodu: tylko Wi-Fi i Bluetooth (zapisuje SpringBoard, czyta aplikacja Ustawienia).
 #define SZ_PREFSMODE_PATH     @"/var/mobile/Library/Preferences/pl.juliankaluga.straznik.prefsmode.plist"
