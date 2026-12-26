@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>pl.juliankaluga.straznikpanel.odswiez</string>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>pl</string>
 	<key>CFBundleDisplayName</key>
@@ -39,15 +43,25 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.5.0</string>
+	<string>1.18.0</string>
 	<key>CFBundleVersion</key>
-	<string>150</string>
+	<string>1180</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>14.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Do robienia zdjęć, które wysyłasz na czacie.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Do nagrywania wiadomości głosowych na czacie.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Do wybierania zdjęć, które wysyłasz na czacie.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

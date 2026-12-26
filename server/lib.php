@@ -58,7 +58,7 @@ function sz_db(): PDO {
     return $pdo;
 }
 
-const SZ_SCHEMA = '1.18.0';
+const SZ_SCHEMA = '1.18.1';
 
 // Tabele tworzą się same przy pierwszym zapytaniu. Numer w sz_settings oszczędza sprawdzania przy każdym następnym.
 function sz_schema(PDO $db) {
@@ -176,6 +176,8 @@ function sz_schema_118(PDO $db) {
         data TEXT NOT NULL, at INT NOT NULL) $t");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_deliveries (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, channel VARCHAR(8) NOT NULL, target INT UNSIGNED NULL, ident VARCHAR(40) NOT NULL, payload TEXT NOT NULL,
         tries INT NOT NULL DEFAULT 0, next_at INT NOT NULL, at INT NOT NULL, KEY (next_at)) $t");
+    // Powiadomienia czekające na aplikację Strażnik Panel (iPhone) – sama je odbiera akcją app_fetch.
+    $db->exec("CREATE TABLE IF NOT EXISTS sz_inbox (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, push_id INT UNSIGNED NOT NULL, payload TEXT NOT NULL, at INT NOT NULL, KEY (push_id), KEY (at)) $t");
     $db->exec("CREATE TABLE IF NOT EXISTS sz_tg_msgs (chat VARCHAR(24) NOT NULL, msg BIGINT NOT NULL, device_id INT UNSIGNED NOT NULL, thread VARCHAR(8) NOT NULL, kid VARCHAR(16) NOT NULL, at INT NOT NULL, PRIMARY KEY (chat, msg)) $t");
 }
 

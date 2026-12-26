@@ -585,6 +585,11 @@
     if (GO && GO.go === 'chat') S.thread = GO.th === 'staff' ? 'staff' : (GO.kid || '');
   }
   function goTab() { if (!GO) return; S.tab = { chat: 'msgs', req: 'requests', watch: 'watch', home: S.tab }[GO.go]; GO = null; }
+  // Aplikacja Strażnik Panel na iPhonie (od 1.18): aparat, mikrofon i powiadomienia przez most szPanel.
+  var APP = !NATIVE && window.SZ_APP && window.webkit && webkit.messageHandlers && webkit.messageHandlers.szPanel ? window.SZ_APP : null;
+  function appSend(op) { webkit.messageHandlers.szPanel.postMessage({ op: op }); }
+  function oldApp() { var u = navigator.userAgent; return !APP && !NATIVE && /AppleWebKit/.test(u) && !/Safari\//.test(u) && navigator.standalone !== true; }
+  window.szGo = function (u) { if (confirmLeave()) { S.dirty = false; readGo(u); start(); } }; // stuknięte powiadomienie aplikacji
   if (!NATIVE) {
     readGo(location.search);
     if (GO && history.replaceState) history.replaceState(null, '', location.pathname);
@@ -1775,14 +1780,14 @@
       (F.media && canRecord() ? '<button id="' + p + 'Mic" title="Nagraj wiadomość">🎤</button>' : '') +
       '<button class="primary" id="' + p + 'Send">Wyślij</button></div><div class="compose hidden" id="' + p + 'Rec"></div>';
   }
-  // Aplikacja „Strażnik Panel” (telefon) nie ma zgody na aparat – wybór „Zrób zdjęcie” by ją zamknął, więc tam tylko oglądamy.
-  function canPhoto() { var u = navigator.userAgent; return !!(window.FileReader && window.Blob) && !(/AppleWebKit/.test(u) && !/Safari\//.test(u) && navigator.standalone !== true); }
+  // Aplikacja „Strażnik Panel” starsza niż 1.18 nie ma zgody na aparat i mikrofon – wybór „Zrób zdjęcie” by ją zamknął, więc tam tylko oglądamy.
+  function canPhoto() { return !!(window.FileReader && window.Blob) && !oldApp(); }
   function recType() {
     var t = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
     for (var i = 0; i < t.length; i++) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t[i])) return t[i];
     return '';
   }
-  function canRecord() { return !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+  function canRecord() { return !oldApp() && !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
   // Zdjęcie zmniejszone do 1600 px JPEG (przy okazji znikają dane o miejscu zrobienia).
   function shrink(file, done) {
     var r = new FileReader();
@@ -1930,7 +1935,7 @@
         $(p + 'RecOk').onclick = function () { stop(true); };
         $(p + 'RecNo').onclick = function () { stop(false); };
         rec.start();
-      }).catch(function () { toast('Brak zgody na mikrofon. Zezwól na niego w ustawieniach przeglądarki.'); });
+      }).catch(function () { toast('Brak zgody na mikrofon. ' + (APP ? 'iPhone: Ustawienia → Strażnik Panel → Mikrofon.' : 'Zezwól na niego w ustawieniach przeglądarki.')); });
     }
     function live(m) {
       if (m.t === 'up' || m.t === 'down') { load(false); return; }
@@ -1982,8 +1987,8 @@
   // ---------- Powiadomienia (push w telefonie, Telegram, ntfy) ----------
   var EV = { chat: '💬 Nowa wiadomość', request: '🙋 Prośba', alarm: '🚨 Próba obejścia', photo: '📷 Błędne kody (zdjęcie)', gone: '📵 iPad zniknął / wrócił' };
   function pushOk() { return !!(F.push && 'serviceWorker' in navigator && window.PushManager && window.Notification); }
-  function pushSub() { return pushOk() ? navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; }).catch(function () { return null; }) : Promise.resolve(null); }
-  function pushDrop(as, device) { return pushSub().then(function (s) { return s ? call({ action: 'notify', op: 'push_del', as: as, device: device, endpoint: s.endpoint }) : null; }); }
+  function pushSub() { if (APP) return Promise.resolve(APP.on ? { endpoint: 'app:' + APP.token, unsubscribe: function () { APP.on = false; appSend('off'); } } : null); return pushOk() ? navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; }).catch(function () { return null; }) : Promise.resolve(null); }
+  function pushDrop(as, device) { return pushSub().then(function (s) { return s ? call({ action: 'notify', op: 'push_del', as: as, device: device, endpoint: s.endpoint }).then(function () { if (APP) s.unsubscribe(); }) : null; }); }
   function keyBytes(k) { var b = atob((k + '===='.slice(k.length % 4 || 4)).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
   function notifyCard(box, as) {
     var dev = as === 'admin' ? S.device : undefined;
@@ -1998,7 +2003,10 @@
       h += '<p class="muted">Zaznacz, o czym i gdzie chcesz wiedzieć. Maile przychodzą jak dotąd.</p><table class="grid"><tr><th></th><th>Telefon</th><th>Telegram</th><th>ntfy</th></tr>' +
         arr(r.events).map(function (e) { return '<tr><td>' + EV[e] + '</td>' + ['push', 'tg', 'ntfy'].map(function (c) { return '<td><input type="checkbox" data-ev="' + e + '" data-ch="' + c + '"' + (r.on[e][c] ? ' checked' : '') + '></td>'; }).join('') + '</tr>'; }).join('') + '</table></div>';
       h += '<div class="card"><h2>📱 Ten telefon lub komputer</h2>';
-      if (ios && !alone) h += '<p>Na iPhonie i iPadzie (iOS 16.4 lub nowszy) najpierw dodaj panel do ekranu głównego:</p><ol><li>Otwórz tę stronę w <b>Safari</b>.</li><li>Stuknij <b>Udostępnij</b> (kwadrat ze strzałką).</li><li>Wybierz <b>Do ekranu początkowego</b> → <b>Dodaj</b>.</li><li>Otwórz Strażnika z nowej ikony, zaloguj się i wróć tutaj.</li></ol>';
+      if (APP) h += '<p>' + (sub && r.push ? '<b class="ok">Włączone.</b> ' : '') + '<button id="nfPush" class="primary">' + (sub && r.push ? 'Wyłącz tutaj' : 'Włącz powiadomienia') + '</button> ' + (sub && r.push ? '<button data-test="push">Wyślij test</button>' : '') + '</p>' +
+        '<p class="muted">Gdy aplikacja jest zamknięta, iPhone sam decyduje, kiedy sprawdzić nowe powiadomienia: zwykle co kilkanaście minut do kilku godzin. Nie usuwaj jej z listy otwartych aplikacji (przesunięciem w górę), bo wtedy przestaje sprawdzać. Ważne sprawy <b>od razu</b> dostaniesz przez Telegram albo ntfy – poniżej.</p>';
+      else if (oldApp()) h += '<p>Zaktualizuj aplikację <b>Strażnik Panel</b> do wersji 1.18.0 (KSign, AltStore) – wtedy pojawią się tu powiadomienia, a na czacie zdjęcia i nagrania.</p>';
+      else if (ios && !alone) h += '<p>Na iPhonie i iPadzie (iOS 16.4 lub nowszy) najpierw dodaj panel do ekranu głównego:</p><ol><li>Otwórz tę stronę w <b>Safari</b>.</li><li>Stuknij <b>Udostępnij</b> (kwadrat ze strzałką).</li><li>Wybierz <b>Do ekranu początkowego</b> → <b>Dodaj</b>.</li><li>Otwórz Strażnika z nowej ikony, zaloguj się i wróć tutaj.</li></ol>';
       else if (!pushOk()) h += '<p class="muted">Ta przeglądarka nie obsługuje powiadomień' + (F.push ? '' : ' albo serwer nie ma jeszcze kluczy') + '.</p>';
       else if (Notification.permission === 'denied') h += '<p class="err">Powiadomienia są zablokowane w ustawieniach przeglądarki. Odblokuj je dla tej strony i odśwież panel.</p>';
       else h += '<p>' + (sub && r.push ? '<b class="ok">Włączone.</b> ' : '') + '<button id="nfPush" class="primary">' + (sub && r.push ? 'Wyłącz tutaj' : 'Włącz powiadomienia') + '</button> ' + (sub && r.push ? '<button data-test="push">Wyślij test</button>' : '') + '</p>' +
@@ -2022,7 +2030,7 @@
       }
       Array.prototype.forEach.call(box.querySelectorAll('[data-ev]'), function (c) { c.onchange = save; });
       if ($('nfFull')) $('nfFull').onchange = save;
-      Array.prototype.forEach.call(box.querySelectorAll('[data-test]'), function (b) { b.onclick = function () { run({ op: 'test', ch: b.getAttribute('data-test') }); }; });
+      Array.prototype.forEach.call(box.querySelectorAll('[data-test]'), function (b) { b.onclick = function () { run({ op: 'test', ch: b.getAttribute('data-test') }).then(function () { if (APP) appSend('poll'); }); }; });
       if ($('nfOn')) $('nfOn').onclick = function () { run({ op: 'ntfy_on' }); };
       if ($('nfNew')) $('nfNew').onclick = function () { if (confirm('Stary temat przestanie działać. Utworzyć nowy?')) run({ op: 'ntfy_on' }); };
       if ($('nfOff')) $('nfOff').onclick = function () { run({ op: 'ntfy_off' }); };
@@ -2037,6 +2045,16 @@
       };
       if ($('nfPush')) $('nfPush').onclick = function () {
         if (sub && r.push) { run({ op: 'push_del', endpoint: sub.endpoint }).then(function () { return sub.unsubscribe(); }).then(function () { run({ op: 'get' }); }); return; }
+        if (APP) {
+          window.szAppAsked = function (ok) {
+            if (!ok) { toast('Brak zgody. iPhone: Ustawienia → Strażnik Panel → Powiadomienia.'); return; }
+            api({ op: 'push_add', sub: { endpoint: 'app:' + APP.token } }).then(function (x) {
+              if (!x.ok) { toast(x.error); return; }
+              APP.on = true; appSend('on'); toast(x.msg); show(x);
+            });
+          };
+          appSend('ask'); return;
+        }
         Notification.requestPermission().then(function (p) {
           if (p !== 'granted') { toast('Bez zgody nie mogę wysyłać powiadomień.'); return; }
           return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(F.push) }); })

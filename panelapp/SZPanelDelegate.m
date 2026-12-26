@@ -1,18 +1,22 @@
 // Strażnik Panel – aplikacja na telefon admina lub opiekuna.
 // Otwiera zdalny panel (multiplicatingkid.pl/guarder) na pełnym ekranie,
 // pamięta logowanie (ciasteczka), ma ekran błędu i zmianę adresu serwera.
+// Od 1.18: zdjęcia i nagrania na czacie oraz powiadomienia (SZNotify).
 #import "SZPanelDelegate.h"
+#import "SZNotify.h"
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
 
 static NSString *const kDefaultServer = @"https://multiplicatingkid.pl/guarder/";
 static NSString *const kServerKey = @"server";
 
-@interface SZPanelController : UIViewController <WKNavigationDelegate, WKUIDelegate>
+@interface SZPanelController : UIViewController <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property (strong) WKWebView *web;
 @property (strong) UIView *errorView;
 @property (strong) UILabel *errorLabel;
 @property (strong) UIActivityIndicatorView *spinner;
+@property (copy) NSString *go;     // powiadomienie stuknięte, zanim panel się wczytał
+@property BOOL loaded;
 @end
 
 @implementation SZPanelController
@@ -38,6 +42,14 @@ static NSString *const kServerKey = @"server";
     WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
     cfg.websiteDataStore = [WKWebsiteDataStore defaultDataStore]; // zostaje zalogowany
     cfg.allowsInlineMediaPlayback = YES;
+    cfg.applicationNameForUserAgent = [@"StraznikPanel/" stringByAppendingString:NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1"];
+    [cfg.userContentController addScriptMessageHandler:self name:@"szPanel"];
+    [self inject:cfg.userContentController];
+    __weak SZPanelController *me = self;
+    SZNotify *nt = SZNotify.shared;
+    nt.changed = ^{ [me inject:me.web.configuration.userContentController]; };
+    nt.api = ^{ return [NSURL URLWithString:@"api.php" relativeToURL:[NSURL URLWithString:[SZPanelController server]]].absoluteURL; };
+    nt.open = ^(NSString *go) { [me openGo:go]; };
     self.web = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
     self.web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.web.navigationDelegate = self;
@@ -67,6 +79,32 @@ static NSString *const kServerKey = @"server";
     [self.view addGestureRecognizer:lp];
 
     [self load];
+}
+
+// Panel dowiaduje się, że działa w aplikacji (window.SZ_APP); prosi o resztę przez webkit.messageHandlers.szPanel.
+- (void)inject:(WKUserContentController *)uc {
+    NSDictionary *d = @{@"v": NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"", @"token": SZNotify.shared.token, @"on": @(SZNotify.shared.on)};
+    NSString *j = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:d options:0 error:nil] encoding:NSUTF8StringEncoding];
+    [uc removeAllUserScripts];
+    [uc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"window.SZ_APP=%@;", j] injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+}
+
+- (void)userContentController:(WKUserContentController *)uc didReceiveScriptMessage:(WKScriptMessage *)m {
+    NSURL *base = [NSURL URLWithString:[SZPanelController server]];
+    if (!m.frameInfo.isMainFrame || ![m.frameInfo.securityOrigin.host.lowercaseString isEqualToString:base.host.lowercaseString]) return;
+    NSString *op = [m.body isKindOfClass:NSDictionary.class] ? m.body[@"op"] : nil;
+    if ([op isEqual:@"ask"]) [SZNotify.shared ask:^(BOOL ok) {
+        [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.szAppAsked&&szAppAsked(%@)", ok ? @"true" : @"false"] completionHandler:nil];
+    }];
+    else if ([op isEqual:@"on"]) SZNotify.shared.on = YES;
+    else if ([op isEqual:@"off"]) SZNotify.shared.on = NO;
+    else if ([op isEqual:@"poll"]) [SZNotify.shared pollTest];
+}
+
+- (void)openGo:(NSString *)go {
+    if (!self.loaded) { self.go = go; return; }
+    NSString *j = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@[go] options:0 error:nil] encoding:NSUTF8StringEncoding];
+    [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.szGo&&szGo(%@[0])", j] completionHandler:nil];
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
@@ -191,6 +229,8 @@ static NSString *const kServerKey = @"server";
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
     [self.spinner stopAnimating];
+    self.loaded = YES;
+    if (self.go) { NSString *g = self.go; self.go = nil; [self openGo:g]; }
 }
 
 - (void)fail:(NSError *)e {
@@ -238,15 +278,38 @@ static NSString *const kServerKey = @"server";
 - (WKWebView *)webView:(WKWebView *)w createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)a windowFeatures:(WKWindowFeatures *)f {
     // target=_blank: otwórz w tym samym widoku (panel) albo w Safari (zewnętrzne)
     NSURL *u = a.request.URL;
-    if ([self isPanelURL:u]) [w loadRequest:a.request];
+    if ([self isPanelURL:u] && [u.lastPathComponent isEqualToString:@"media.php"]) [self showMedia:a.request];
+    else if ([self isPanelURL:u]) [w loadRequest:a.request];
     else if (u) [self presentViewController:[[SFSafariViewController alloc] initWithURL:u] animated:YES completion:nil];
     return nil;
+}
+
+// Zdjęcie z czatu na cały ekran, z przyciskiem „Gotowe”.
+- (void)showMedia:(NSURLRequest *)r {
+    WKWebViewConfiguration *c = [WKWebViewConfiguration new];
+    c.websiteDataStore = self.web.configuration.websiteDataStore; // to samo logowanie
+    WKWebView *w = [[WKWebView alloc] initWithFrame:CGRectZero configuration:c];
+    w.backgroundColor = UIColor.blackColor; w.opaque = NO;
+    UIViewController *vc = [UIViewController new];
+    vc.view = w;
+    vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeMedia)];
+    [w loadRequest:r];
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:vc] animated:YES completion:nil];
+}
+- (void)closeMedia { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+// Mikrofon tylko dla panelu; iPhone i tak osobno pyta o zgodę aplikacji.
+- (void)webView:(WKWebView *)w requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)o initiatedByFrame:(WKFrameInfo *)f type:(WKMediaCaptureType)t decisionHandler:(void (^)(WKPermissionDecision))h API_AVAILABLE(ios(15.0)) {
+    NSURL *base = [NSURL URLWithString:[SZPanelController server]];
+    BOOL ok = f.isMainFrame && t == WKMediaCaptureTypeMicrophone && [o.host.lowercaseString isEqualToString:base.host.lowercaseString];
+    h(ok ? WKPermissionDecisionGrant : WKPermissionDecisionDeny);
 }
 
 @end
 
 @implementation SZPanelDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
+    [SZNotify.shared start];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [SZPanelController new];
     [self.window makeKeyAndVisible];

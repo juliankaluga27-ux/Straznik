@@ -4,8 +4,8 @@ INSTALL_TARGET_PROCESSES = StraznikPanel
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = StraznikPanel
-StraznikPanel_FILES = main.m SZPanelDelegate.m
-StraznikPanel_FRAMEWORKS = UIKit WebKit SafariServices
+StraznikPanel_FILES = main.m SZPanelDelegate.m SZNotify.m
+StraznikPanel_FRAMEWORKS = UIKit WebKit SafariServices UserNotifications BackgroundTasks
 StraznikPanel_CFLAGS = -fobjc-arc
 StraznikPanel_RESOURCE_DIRS = Resources
 

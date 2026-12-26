@@ -62,6 +62,9 @@ B. Aktualizacja usługi
       cd ~/straznik-instalator && git pull && sudo bash deploy/install.sh
 
 C. Powiadomienia w telefonie
+ Aplikacja Strażnik Panel (1.18.0 lub nowsza): panel → Powiadomienia → Włącz powiadomienia. Gdy jest
+ zamknięta, iPhone sprawdza je co jakiś czas (kilkanaście minut do kilku godzin). Od razu przychodzą
+ tylko w panelu dodanym z Safari albo przez Telegram i ntfy:
  1. iPhone (iOS 16.4 lub nowszy): otwórz panel w Safari → Udostępnij → Do ekranu początkowego.
     Potem otwórz panel z tej nowej ikony. Bez tego iPhone nie pozwoli na powiadomienia.
     Android: otwórz panel w Chrome (możesz też wybrać menu ⋮ → Dodaj do ekranu głównego).

@@ -66,7 +66,12 @@ const link = (m) => cfg.base + (m.url || '');
 const send = {
   async push(row, m) {
     const s = (await q('SELECT * FROM sz_push WHERE id = ? AND ident = ?', [row.target, row.ident]))[0];
-    if (!s || !cfg.vapidPublic) return true;
+    if (!s) return true;
+    if (s.endpoint === 'app:') { // aplikacja na iPhonie sama odbiera (api.php: app_fetch)
+      await q('INSERT INTO sz_inbox (push_id, payload, at) VALUES (?, ?, ?)', [s.id, JSON.stringify({ title: m.title, body: m.body, url: m.url, ev: m.ev }), now()]);
+      return true;
+    }
+    if (!cfg.vapidPublic) return true;
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
         JSON.stringify({ title: m.title, body: m.body, url: m.url, tag: m.ev + m.dev }),
@@ -176,7 +181,10 @@ async function alarmFile() {
   } catch (e) { fail('plik alarmu', e); }
 }
 async function clean() {
-  try { await q('DELETE FROM sz_tg_msgs WHERE at < ?', [now() - 60 * 86400]); } catch (e) { fail('porządki', e); }
+  try {
+    await q('DELETE FROM sz_tg_msgs WHERE at < ?', [now() - 60 * 86400]);
+    await q('DELETE FROM sz_inbox WHERE at < ?', [now() - 3 * 86400]);
+  } catch (e) { fail('porządki', e); }
 }
 
 module.exports = {

@@ -75,7 +75,9 @@ Panel admina i opiekuna jako aplikacja na iPhone'a lub iPada z iOS 14 i nowszym.
 2. Zainstaluj **Strażnik Panel**. Plik IPA jest niepodpisany, więc AltStore albo KSign podpisze go Twoim certyfikatem.
 3. Aplikacja otwiera `https://multiplicatingkid.pl/guarder/`. Logujesz się jako admin albo opiekun i aplikacja pamięta logowanie.
 
-Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel.
+Inny adres serwera ustawisz na ekranie błędu albo przytrzymując ekran trzema palcami. Pociągnięcie w dół odświeża panel. Sam panel w aplikacji jest zawsze taki jak w sieci, więc nową wersję aplikacji instalujesz tylko dla nowych funkcji telefonu.
+
+Od 1.18.0 aplikacja wysyła zdjęcia i nagrania na czacie i pokazuje powiadomienia (panel → Powiadomienia → Włącz). Gdy jest otwarta, pyta serwer co 30 s, a zamknięta wtedy, gdy pozwoli jej iOS, zwykle co kilkanaście minut do kilku godzin. Powiadomienia od razu wymagałyby płatnego konta twórcy Apple, dlatego do pilnych spraw zostaje Telegram albo ntfy.
 
 ## Na żywo i powiadomienia (od 1.18.0)
 
@@ -83,7 +85,7 @@ Te funkcje działają na własnym serwerze VPS z usługą „na żywo” (folder
 
 - **Czat od razu**, z „pisze…”, ✓ (wysłane) i ✓✓ (przeczytane). ✓✓ pojawia się, gdy przeczyta ktokolwiek z drugiej strony.
 - **Rodzice:** osobny wątek admina i opiekunów. Dziecko go nie widzi.
-- **Zdjęcia i nagrania:** zdjęcia do 5 MB, nagrania do 2 minut. Na starym iPadzie nagrania da się odtworzyć, ale nie nagrać. Aplikacja Strażnik Panel nie wysyła zdjęć – użyj przeglądarki.
+- **Zdjęcia i nagrania:** zdjęcia do 5 MB, nagrania do 2 minut. Na starym iPadzie nagrania da się odtworzyć, ale nie nagrać. Aplikacja Strażnik Panel robi jedno i drugie od wersji 1.18.0.
 - **Polecenia w kilka sekund.** iPad czeka na jednym długim zapytaniu, tylko przez Wi-Fi. Przy słabej baterii wraca do zwykłej synchronizacji.
 - **Karta „Na żywo”** w panelu admina: otwarta aplikacja, pozostały czas, bateria i Wi-Fi. iPad wysyła to tylko wtedy, gdy ktoś ma panel otwarty.
 - **Powiadomienia** w telefonie, na Telegramie i przez ntfy: wiadomość, prośba dziecka, próba obejścia, błędne kody, iPad zniknął. Każdy wybiera swoje.

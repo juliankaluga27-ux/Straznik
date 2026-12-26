@@ -550,6 +550,10 @@ case 'notify': {
     sz_out(200, sz_notify_action($db, sz_actor($db, $req), $req));
 }
 
+case 'app_fetch': {
+    sz_out(200, sz_app_fetch($db, $req));
+}
+
 case 'features': {
     // Co jest włączone na tym serwerze (bez sekretów). Panel ukrywa resztę.
     $c = sz_config();

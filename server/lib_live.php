@@ -292,12 +292,17 @@ function sz_notify_action(PDO $db, array $a, array $req): array {
     } elseif ($op === 'push_add') {
         $s = (array)($req['sub'] ?? []);
         $ep = (string)($s['endpoint'] ?? ''); $k1 = (string)($s['keys']['p256dh'] ?? ''); $k2 = (string)($s['keys']['auth'] ?? '');
-        if (!sz_push_endpoint_ok($ep) || !preg_match('/^[A-Za-z0-9_-]{80,100}=*$/', $k1) || !preg_match('/^[A-Za-z0-9_-]{16,40}=*$/', $k2)) sz_fail(400, 'Przeglądarka przysłała niepoprawne dane powiadomień.');
+        $app = (bool)preg_match('/^app:[0-9a-f]{64}$/', $ep); // aplikacja Strażnik Panel: losowy klucz telefonu zamiast adresu push
+        if ($app) { $k1 = $k2 = ''; sz_inbox_clear($db, $ep); }
+        elseif (!sz_push_endpoint_ok($ep) || !preg_match('/^[A-Za-z0-9_-]{80,100}=*$/', $k1) || !preg_match('/^[A-Za-z0-9_-]{16,40}=*$/', $k2)) sz_fail(400, 'Przeglądarka przysłała niepoprawne dane powiadomień.');
         $db->prepare('INSERT INTO sz_push (ident, ep_hash, endpoint, p256dh, auth, at) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE ident = VALUES(ident), p256dh = VALUES(p256dh), auth = VALUES(auth), at = VALUES(at)')
-           ->execute([$id, hash('sha256', $ep), $ep, $k1, $k2, sz_now()]);
+           ->execute([$id, hash('sha256', $ep), $app ? 'app:' : $ep, $k1, $k2, sz_now()]);
         $db->prepare('DELETE FROM sz_push WHERE ident = ? AND id NOT IN (SELECT id FROM (SELECT id FROM sz_push WHERE ident = ? ORDER BY at DESC, id DESC LIMIT 10) t)')->execute([$id, $id]);
         $msg = 'Powiadomienia w tym urządzeniu są włączone.';
     } elseif ($op === 'push_del') {
+        $st = $db->prepare('SELECT 1 FROM sz_push WHERE ident = ? AND ep_hash = ?');
+        $st->execute([$id, hash('sha256', (string)($req['endpoint'] ?? ''))]);
+        if ($st->fetch()) sz_inbox_clear($db, (string)$req['endpoint']);
         $db->prepare('DELETE FROM sz_push WHERE ident = ? AND ep_hash = ?')->execute([$id, hash('sha256', (string)($req['endpoint'] ?? ''))]);
         $msg = 'Powiadomienia w tym urządzeniu są wyłączone.';
     } elseif ($op === 'ntfy_on') {
@@ -333,6 +338,30 @@ function sz_notify_action(PDO $db, array $a, array $req): array {
     return ['ok' => true, 'msg' => $msg, 'on' => $r['on'], 'full' => $r['full'], 'push' => (int)$st->fetchColumn(), 'ntfy' => (string)$r['ntfy'],
             'ntfyServer' => rtrim((string)($c['ntfy_server'] ?? 'https://ntfy.sh'), '/'), 'tg' => $r['tg_chat'] ? ((string)$r['tg_name'] ?: 'połączony') : '',
             'tgReady' => (bool)sz_tg_token($db), 'tgBot' => (string)sz_setting($db, 'tg_bot'), 'tgInConfig' => !empty($c['telegram_token']), 'owner' => $owner, 'events' => $a['as'] === 'admin' ? SZ_EVENTS : ['chat', 'request', 'alarm', 'gone']];
+}
+
+function sz_inbox_clear(PDO $db, string $ep) {
+    $db->prepare('DELETE FROM sz_inbox WHERE push_id IN (SELECT id FROM sz_push WHERE ep_hash = ?)')->execute([hash('sha256', $ep)]);
+}
+
+// Aplikacja Strażnik Panel odbiera swoje powiadomienia (także w tle, bez sesji – kluczem telefonu). ack = ostatnie już pokazane.
+function sz_app_fetch(PDO $db, array $req): array {
+    $token = (string)($req['token'] ?? '');
+    if (!preg_match('/^[0-9a-f]{64}$/', $token)) sz_fail(400, 'Klucz telefonu.');
+    $st = $db->prepare('SELECT id FROM sz_push WHERE ep_hash = ?');
+    $st->execute([hash('sha256', 'app:' . $token)]);
+    $pid = (int)$st->fetchColumn();
+    if (!$pid) return ['ok' => true, 'off' => true, 'items' => []];
+    $ack = max(0, (int)($req['ack'] ?? 0));
+    if ($ack) $db->prepare('DELETE FROM sz_inbox WHERE push_id = ? AND id <= ?')->execute([$pid, $ack]);
+    $st = $db->prepare('SELECT id, payload, at FROM sz_inbox WHERE push_id = ? ORDER BY id DESC LIMIT 20');
+    $st->execute([$pid]);
+    $out = [];
+    foreach (array_reverse($st->fetchAll()) as $r) {
+        $m = sz_json_decode($r['payload']) ?: [];
+        $out[] = ['id' => (int)$r['id'], 'title' => (string)($m['title'] ?? ''), 'body' => (string)($m['body'] ?? ''), 'url' => (string)($m['url'] ?? ''), 'ev' => (string)($m['ev'] ?? ''), 'at' => (int)$r['at']];
+    }
+    return ['ok' => true, 'items' => $out];
 }
 
 // Adres usługi push musi być publicznym https (ochrona przed zapytaniami do sieci wewnętrznej serwera).
